@@ -1,3 +1,4 @@
+
 import asyncio
 import logging
 import random
@@ -782,13 +783,23 @@ async def cmd_whatsnew(message: types.Message):
 
 
 # ==========================================
-# 12. ЗАПУСК БОТА
+# 12. ЗАПУСК БОТА И МЕНЮ КОМАНД
 # ==========================================
 
 async def main():
     logging.basicConfig(level=logging.INFO)
 
     init_cards_db()
+
+    # РЕГИСТРАЦИЯ КОМАНД В МЕНЮ TELEGRAM
+    await bot.set_my_commands([
+        types.BotCommand(command="start", description="Запустить бота"),
+        types.BotCommand(command="roll", description="Выбить новую карточку"),
+        types.BotCommand(command="cards", description="Открыть альбом карточек"),
+        types.BotCommand(command="inventory", description="Посмотреть свою коллекцию"),
+        types.BotCommand(command="help", description="Список всех команд"),
+        types.BotCommand(command="whatsnew", description="Последние обновления"),
+    ])
 
     await bot.delete_webhook(drop_pending_updates=True)
     await dp.start_polling(bot)
