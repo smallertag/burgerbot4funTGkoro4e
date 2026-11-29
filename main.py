@@ -469,13 +469,21 @@ def album_keyboard(page=0):
     page_cards = cards[start:start + CARDS_PER_PAGE]
     buttons = []
 
+    # Кнопки карточек располагаются по две в одном ряду
+    row = []
+
     for card in page_cards:
-        buttons.append([
-            types.InlineKeyboardButton(
-                text=f"{card['emoji']} {card['name']}",
-                callback_data=f"album:view:{card['id']}:{page}"
-            )
-        ])
+        row.append(types.InlineKeyboardButton(
+            text=f"{card['emoji']} {card['name']}",
+            callback_data=f"album:view:{card['id']}:{page}"
+        ))
+
+        if len(row) == 2:
+            buttons.append(row)
+            row = []
+
+    if row:
+        buttons.append(row)
 
     navigation = []
 
