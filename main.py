@@ -1,12 +1,8 @@
-
 import asyncio
 import logging
 import random
-import json
 import sqlite3
-import urllib.request
-import urllib.parse
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone, timedelta
 
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters.command import Command
@@ -15,7 +11,7 @@ from aiogram.filters.command import Command
 # НАСТРОЙКИ
 # ==========================================
 
-TOKEN = "9140669630:AAG-dzTr5-VntMwj-1mqoI1YZoT7aehzhdc"
+TOKEN = "не"
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
@@ -38,12 +34,12 @@ BURGER_IMAGES = [
 async def cmd_start(message: types.Message):
     await message.answer(
         "Привет! Я готов присылать бургеры и Соню. Просто напиши мне!\n\n"
-        "🃏 Новые команды:\n"
+        "🃏 Команды:\n"
         "/roll — выбить карточку\n"
         "/cards — посмотреть альбом\n"
         "/inventory — посмотреть коллекцию\n"
-        "/countdown — обратный отсчёт\n"
-        "/weather — погода"
+        "/help — список команд\n"
+        "/whatsnew — последние обновления"
     )
 
 
@@ -91,317 +87,188 @@ async def answer_insult(message: types.Message):
 
 
 # ==========================================
-# 4. ОБРАТНЫЙ ОТСЧЁТ
-# ==========================================
-
-def get_next_date(month, day, now):
-    target = now.replace(
-        month=month,
-        day=day,
-        hour=0,
-        minute=0,
-        second=0,
-        microsecond=0
-    )
-
-    if target <= now:
-        target = target.replace(year=target.year + 1)
-
-    return target
-
-
-def format_countdown(target, now):
-    difference = target - now
-    total_seconds = int(difference.total_seconds())
-
-    days = total_seconds // 86400
-    hours = (total_seconds % 86400) // 3600
-    minutes = (total_seconds % 3600) // 60
-
-    return f"📅 {days} дн. {hours} ч. {minutes} мин."
-
-
-def create_countdown():
-    now = datetime.now(MOSCOW_TZ)
-
-    events = [
-        ("☀️ 1 июня", 6, 1),
-        ("🎄 Новый год", 1, 1),
-        ("🎒 1 сентября", 9, 1)
-    ]
-
-    result = "⏳ ОБРАТНЫЙ ОТСЧЁТ\n"
-    result += "━━━━━━━━━━━━━━\n\n"
-
-    for name, month, day in events:
-        target = get_next_date(month, day, now)
-        result += f"{name}\n"
-        result += f"Осталось: {format_countdown(target, now)}\n\n"
-
-    result += "━━━━━━━━━━━━━━\n"
-    result += "🕒 Время московское"
-
-    return result
-
-
-@dp.message(Command("countdown"))
-async def cmd_countdown(message: types.Message):
-    await message.answer(create_countdown())
-
-
-@dp.message(F.text.lower().contains("сколько осталось"))
-async def countdown_text(message: types.Message):
-    await message.answer(create_countdown())
-
-
-# ==========================================
-# 5. ПОГОДА
-# ==========================================
-
-WEATHER_CITIES = {
-    "питер": {
-        "name": "Санкт-Петербург",
-        "latitude": 59.9343,
-        "longitude": 30.3351
-    },
-    "спб": {
-        "name": "Санкт-Петербург",
-        "latitude": 59.9343,
-        "longitude": 30.3351
-    },
-    "санкт-петербург": {
-        "name": "Санкт-Петербург",
-        "latitude": 59.9343,
-        "longitude": 30.3351
-    },
-    "сестрорецк": {
-        "name": "Сестрорецк",
-        "latitude": 60.0980,
-        "longitude": 29.9630
-    },
-    "кронштадт": {
-        "name": "Кронштадт",
-        "latitude": 59.9970,
-        "longitude": 29.7660
-    }
-}
-
-
-def get_weather_description(code):
-    descriptions = {
-        0: "Ясно ☀️",
-        1: "Преимущественно ясно 🌤",
-        2: "Переменная облачность ⛅",
-        3: "Пасмурно ☁️",
-        45: "Туман 🌫",
-        48: "Изморозь 🌫",
-        51: "Лёгкая морось 🌧",
-        53: "Морось 🌧",
-        55: "Сильная морось 🌧",
-        61: "Небольшой дождь 🌧",
-        63: "Дождь 🌧",
-        65: "Сильный дождь 🌧",
-        71: "Небольшой снег ❄️",
-        73: "Снег ❄️",
-        75: "Сильный снегопад 🌨",
-        80: "Ливень 🌧",
-        81: "Сильный ливень 🌧",
-        82: "Очень сильный ливень ⛈",
-        95: "Гроза ⛈",
-        96: "Гроза с градом ⛈",
-        99: "Сильная гроза ⛈"
-    }
-
-    return descriptions.get(code, "Неизвестная погода 🌡")
-
-
-def fetch_weather(latitude, longitude):
-    params = {
-        "latitude": latitude,
-        "longitude": longitude,
-        "current": "temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m",
-        "daily": "sunrise,sunset,temperature_2m_max,temperature_2m_min",
-        "timezone": "Europe/Moscow",
-        "forecast_days": 1
-    }
-
-    url = (
-        "https://api.open-meteo.com/v1/forecast?"
-        + urllib.parse.urlencode(params)
-    )
-
-    request = urllib.request.Request(
-        url,
-        headers={"User-Agent": "TelegramWeatherBot"}
-    )
-
-    with urllib.request.urlopen(request, timeout=15) as response:
-        return json.loads(response.read().decode("utf-8"))
-
-
-async def send_weather_for_city(message, city_key):
-    city = WEATHER_CITIES[city_key]
-
-    try:
-        data = await asyncio.to_thread(
-            fetch_weather,
-            city["latitude"],
-            city["longitude"]
-        )
-
-        current = data["current"]
-        daily = data["daily"]
-
-        temperature = current["temperature_2m"]
-        feels_like = current["apparent_temperature"]
-        wind = current["wind_speed_10m"]
-        precipitation = current["precipitation"]
-        code = current["weather_code"]
-
-        description = get_weather_description(code)
-
-        sunrise = daily["sunrise"][0].split("T")[1]
-        sunset = daily["sunset"][0].split("T")[1]
-
-        temp_max = daily["temperature_2m_max"][0]
-        temp_min = daily["temperature_2m_min"][0]
-
-        weather_message = (
-            f"📍 {city['name']}\n"
-            f"━━━━━━━━━━━━━━\n"
-            f"{description}\n\n"
-            f"🌡 Температура: {temperature}°C\n"
-            f"🤔 Ощущается как: {feels_like}°C\n"
-            f"📈 Максимум: {temp_max}°C\n"
-            f"📉 Минимум: {temp_min}°C\n"
-            f"💨 Ветер: {wind} км/ч\n"
-            f"🌧 Осадки: {precipitation} мм\n\n"
-            f"🌅 Восход солнца: {sunrise}\n"
-            f"🌇 Закат солнца: {sunset}\n"
-            f"━━━━━━━━━━━━━━\n"
-            f"🕒 Время московское"
-        )
-
-        await message.answer(weather_message)
-
-    except Exception as e:
-        logging.error(f"Weather error: {e}")
-        await message.answer(
-            f"Не удалось получить погоду для {city['name']} 😢"
-        )
-
-
-@dp.message(Command("weather"))
-async def cmd_weather(message: types.Message):
-    text = message.text.lower()
-
-    city_key = None
-
-    for key in WEATHER_CITIES:
-        if key in text:
-            city_key = key
-            break
-
-    if city_key:
-        await send_weather_for_city(message, city_key)
-    else:
-        await message.answer(
-            "🌤 Выбирай город:\n\n"
-            "/weather питер\n"
-            "/weather сестрорецк\n"
-            "/weather кронштадт\n\n"
-            "Или просто /weather для прогноза во всех трёх городах."
-        )
-
-        for key in ["питер", "сестрорецк", "кронштадт"]:
-            await send_weather_for_city(message, key)
-
-
-@dp.message(F.text.lower().contains("погода"))
-async def weather_text(message: types.Message):
-    text = message.text.lower()
-
-    city_key = None
-
-    for key in WEATHER_CITIES:
-        if key in text:
-            city_key = key
-            break
-
-    if city_key:
-        await send_weather_for_city(message, city_key)
-    else:
-        for key in ["питер", "сестрорецк", "кронштадт"]:
-            await send_weather_for_city(message, key)
-
-
-# ==========================================
-# 6. КОЛЛЕКЦИОННЫЕ КАРТОЧКИ
+# 4. КОЛЛЕКЦИОННЫЕ КАРТОЧКИ
 # ==========================================
 
 DB_NAME = "cards.db"
 CARD_COOLDOWN = 12 * 60 * 60
 
 CARDS = [
+
+    # ОБЫЧНЫЕ
+
     {
         "id": "burger_1",
         "name": "Классический бургер",
         "rarity": "Обычная",
         "emoji": "🍔",
-        "weight": 50,
-        # КАРТИНКА 1
+        "weight": 50 / 3,
         "image": "https://ibb.co/S4hvP26j"
     },
     {
         "id": "burger_2",
-        "name": "Чикен-бургер",
-        "rarity": "Необычная",
-        "emoji": "🍗",
-        "weight": 25,
-        # КАРТИНКА 2
-        "image": "https://ibb.co/1GXzxPVd"
+        "name": "Обычный бургер",
+        "rarity": "Обычная",
+        "emoji": "🍔",
+        "weight": 50 / 3,
+        "image": "https://ibb.co/LzxnLzxP"
     },
     {
         "id": "burger_3",
-        "name": "Двойной бургер",
-        "rarity": "Редкая",
+        "name": "Чиизбургеер",
+        "rarity": "Обычная",
         "emoji": "🍔",
-        "weight": 15,
-        # КАРТИНКА 3
-        "image": "https://ibb.co/CpJ84CCY"
+        "weight": 50 / 3,
+        "image": "https://ibb.co/XZkXDwqNУ"
     },
+
+    # НЕОБЫЧНЫЕ
+
     {
         "id": "burger_4",
-        "name": "Золотой бургер",
-        "rarity": "Эпическая",
-        "emoji": "✨",
-        "weight": 7,
-        # КАРТИНКА 4
-        "image": "https://ibb.co/4ZsMzZ39"
+        "name": "Чикен-бургер",
+        "rarity": "Необычная",
+        "emoji": "🍗",
+        "weight": 25 / 3,
+        "image": "https://ibb.co/Xrd12qSj"
     },
     {
         "id": "burger_5",
+        "name": "Сочный бургер",
+        "rarity": "Необычная",
+        "emoji": "🍗",
+        "weight": 25 / 3,
+        "image": "https://ibb.co/ZR0yGXFM"
+    },
+    {
+        "id": "burger_6",
+        "name": "Мини бургеры",
+        "rarity": "Необычная",
+        "emoji": "🍗",
+        "weight": 25 / 3,
+        "image": "https://ibb.co/KpgRCjV1"
+    },
+
+    # РЕДКИЕ
+
+    {
+        "id": "burger_7",
+        "name": "Двойной бургер",
+        "rarity": "Редкая",
+        "emoji": "🍔",
+        "weight": 15 / 2,
+        "image": "https://ibb.co/CpJ84CCY"
+    },
+    {
+        "id": "burger_8",
+        "name": "Большой сочный бургер",
+        "rarity": "Редкая",
+        "emoji": "💎",
+        "weight": 15 / 2,
+        "image": "https://ibb.co/9k1W0n3r"
+    },
+
+    # ЭПИЧЕСКИЕ
+
+    {
+        "id": "burger_9",
+        "name": "Золотой бургер",
+        "rarity": "Эпическая",
+        "emoji": "✨",
+        "weight": 7 / 2,
+        "image": "https://ibb.co/4ZsMzZ39"
+    },
+    {
+        "id": "burger_10",
+        "name": "Алмазный бургер",
+        "rarity": "Эпическая",
+        "emoji": "✨",
+        "weight": 7 / 2,
+        "image": "https://ibb.co/Vp5y4XPd"
+    },
+
+    # ЛЕГЕНДАРНЫЕ
+
+    {
+        "id": "burger_11",
         "name": "Мистический бургер",
         "rarity": "Легендарная",
         "emoji": "🔥",
-        "weight": 2,
-        # КАРТИНКА 5
+        "weight": 2 / 2,
         "image": "https://ibb.co/HLLMs8bq"
     },
+    {
+        "id": "burger_12",
+        "name": "Лавовый бургер",
+        "rarity": "Легендарная",
+        "emoji": "🔥",
+        "weight": 2 / 2,
+        "image": "https://ibb.co/Q7kkSr15"
+    },
+
+    # СЕКРЕТНЫЕ
+
     {
         "id": "sonya",
         "name": "Соня",
         "rarity": "СЕКРЕТНАЯ",
         "emoji": "👑",
+        "weight": 1 / 2,
+        "image": "https://ibb.co/MxRSwXgT"
+    },
+    {
+        "id": "secret_2",
+        "name": "Андрей в ГТА 6",
+        "rarity": "СЕКРЕТНАЯ",
+        "emoji": "👑",
+        "weight": 1 / 2,
+        "image": "https://ibb.co/MyLByRKJ"
+    },
+
+    # ЛИМИТКА
+
+    {
+        "id": "new_year_2027",
+        "name": "оно жаждает пищи 4 (2023)",
+        "rarity": "ЛИМИТКА",
+        "emoji": "🎄",
         "weight": 1,
-        # КАРТИНКА СОНИ
-        "image": "https://i.ibb.co/ccb0JXwq/photo.jpg"
+        "image": "https://ibb.co/VYnsJpT9",
+        "limited": True
     }
 ]
 
 
 # ==========================================
-# БАЗА ДАННЫХ КАРТОЧЕК
+# 5. ДОСТУПНОСТЬ ЛИМИТКИ
+# ==========================================
+
+def is_limited_available():
+    now = datetime.now(MOSCOW_TZ)
+
+    expiration_date = datetime(
+        2027, 1, 1, 0, 0, 0,
+        tzinfo=MOSCOW_TZ
+    )
+
+    return now < expiration_date
+
+
+def get_available_cards():
+    available = []
+
+    for card in CARDS:
+        if card.get("limited", False):
+            if not is_limited_available():
+                continue
+
+        available.append(card)
+
+    return available
+
+
+# ==========================================
+# 6. БАЗА ДАННЫХ КАРТОЧЕК
 # ==========================================
 
 def init_cards_db():
@@ -474,13 +341,15 @@ def set_last_roll(user_id, timestamp):
 
 
 # ==========================================
-# ВЫБИВАНИЕ КАРТОЧКИ
+# 7. ВЫБИВАНИЕ КАРТОЧКИ
 # ==========================================
 
 def get_random_card():
+    available_cards = get_available_cards()
+
     return random.choices(
-        CARDS,
-        weights=[card["weight"] for card in CARDS],
+        available_cards,
+        weights=[card["weight"] for card in available_cards],
         k=1
     )[0]
 
@@ -504,6 +373,7 @@ async def cmd_roll(message: types.Message):
         return
 
     card = get_random_card()
+
     previous_amount = get_card_count(user_id, card["id"])
     duplicate = previous_amount > 0
 
@@ -528,7 +398,7 @@ async def cmd_roll(message: types.Message):
 
     image = card["image"]
 
-    if image.startswith(("https://", "http://")) and "ВСТАВЬ_" not in image:
+    if image.startswith(("https://", "http://")):
         try:
             await message.answer_photo(
                 photo=image,
@@ -542,7 +412,7 @@ async def cmd_roll(message: types.Message):
 
 
 # ==========================================
-# ИНВЕНТАРЬ
+# 8. ИНВЕНТАРЬ
 # ==========================================
 
 @dp.message(Command("inventory"))
@@ -575,45 +445,344 @@ async def cmd_inventory(message: types.Message):
 
 
 # ==========================================
-# АЛЬБОМ КАРТОЧЕК
+# 9. АЛЬБОМ С ПРОСМОТРОМ КАРТОЧЕК
 # ==========================================
+
+CARDS_PER_PAGE = 5
+
+
+def get_card_by_id(card_id):
+    return next((card for card in CARDS if card["id"] == card_id), None)
+
+
+def get_album_cards():
+    return get_available_cards()
+
+
+def album_keyboard(page=0):
+    cards = get_album_cards()
+    total_pages = max(1, (len(cards) + CARDS_PER_PAGE - 1) // CARDS_PER_PAGE)
+    page = max(0, min(page, total_pages - 1))
+
+    start = page * CARDS_PER_PAGE
+    page_cards = cards[start:start + CARDS_PER_PAGE]
+    buttons = []
+
+    for card in page_cards:
+        buttons.append([
+            types.InlineKeyboardButton(
+                text=f"{card['emoji']} {card['name']}",
+                callback_data=f"album:view:{card['id']}:{page}"
+            )
+        ])
+
+    navigation = []
+
+    if page > 0:
+        navigation.append(types.InlineKeyboardButton(
+            text="⬅️ Назад",
+            callback_data=f"album:page:{page - 1}"
+        ))
+
+    if page < total_pages - 1:
+        navigation.append(types.InlineKeyboardButton(
+            text="Вперёд ➡️",
+            callback_data=f"album:page:{page + 1}"
+        ))
+
+    if navigation:
+        buttons.append(navigation)
+
+    return types.InlineKeyboardMarkup(inline_keyboard=buttons), page, total_pages
+
+
+def card_detail_keyboard(card_index, page):
+    cards = get_album_cards()
+    buttons = []
+    navigation = []
+
+    if card_index > 0:
+        navigation.append(types.InlineKeyboardButton(
+            text="⬅️ Предыдущая",
+            callback_data=f"album:detail:{card_index - 1}:{page}"
+        ))
+
+    if card_index < len(cards) - 1:
+        navigation.append(types.InlineKeyboardButton(
+            text="Следующая ➡️",
+            callback_data=f"album:detail:{card_index + 1}:{page}"
+        ))
+
+    if navigation:
+        buttons.append(navigation)
+
+    buttons.append([
+        types.InlineKeyboardButton(
+            text="📚 К списку карточек",
+            callback_data=f"album:page:{page}"
+        )
+    ])
+
+    return types.InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+async def show_album_page(target, user_id, page=0):
+    inventory = get_inventory(user_id)
+    cards = get_album_cards()
+
+    keyboard, page, total_pages = album_keyboard(page)
+
+    text = (
+        "🃏 КОЛЛЕКЦИОННЫЙ АЛЬБОМ\n"
+        "━━━━━━━━━━━━━━\n"
+        "Нажми на карточку, чтобы посмотреть её изображение и описание.\n\n"
+    )
+
+    start = page * CARDS_PER_PAGE
+
+    for card in cards[start:start + CARDS_PER_PAGE]:
+        amount = inventory.get(card["id"], 0)
+
+        status = (
+            f"✅ Есть: {amount} шт."
+            if amount
+            else "🔒 Пока не получена"
+        )
+
+        text += f"{card['emoji']} {card['name']} — {status}\n"
+
+    text += f"\n📄 Страница {page + 1}/{total_pages}"
+
+    await target.answer(text, reply_markup=keyboard)
+
 
 @dp.message(Command("cards"))
 async def cmd_cards(message: types.Message):
     user_id = message.from_user.id
     inventory = get_inventory(user_id)
 
+    rarities = [
+        ("Обычная", "🍔"),
+        ("Необычная", "🍗"),
+        ("Редкая", "💎"),
+        ("Эпическая", "✨"),
+        ("Легендарная", "🔥"),
+        ("СЕКРЕТНАЯ", "👑"),
+        ("ЛИМИТКА", "🎄")
+    ]
+
+    available_cards = get_album_cards()
+
     result = "🃏 КОЛЛЕКЦИОННЫЙ АЛЬБОМ\n"
     result += "━━━━━━━━━━━━━━\n\n"
 
-    collected = 0
+    total_collected = 0
+    total_cards = len(available_cards)
 
-    for card in CARDS:
-        amount = inventory.get(card["id"], 0)
+    for rarity, emoji in rarities:
+        rarity_cards = [
+            card for card in available_cards
+            if card["rarity"] == rarity
+        ]
 
-        if amount > 0:
-            collected += 1
-            status = f"✅ Получена ({amount} шт.)"
-        else:
-            status = "🔒 Не получена"
+        total = len(rarity_cards)
 
-        result += (
-            f"{card['emoji']} {card['name']}\n"
-            f"💎 {card['rarity']}\n"
-            f"{status}\n\n"
+        collected = sum(
+            1 for card in rarity_cards
+            if inventory.get(card["id"], 0) > 0
         )
 
+        total_collected += collected
+
+        if total:
+            result += f"{emoji} {rarity}: {collected}/{total}\n"
+
     result += (
-        "━━━━━━━━━━━━━━\n"
-        f"📊 Собрано: {collected}/{len(CARDS)} карточек\n"
-        "🎲 Команда выбивания: /roll"
+        "\n━━━━━━━━━━━━━━\n"
+        f"📊 Всего собрано: {total_collected}/{total_cards}\n\n"
+        "Нажми кнопку ниже, чтобы открыть карточки и посмотреть их изображения."
     )
 
-    await message.answer(result)
+    keyboard = types.InlineKeyboardMarkup(inline_keyboard=[
+        [
+            types.InlineKeyboardButton(
+                text="🖼 Открыть карточки",
+                callback_data="album:page:0"
+            )
+        ]
+    ])
+
+    await message.answer(result, reply_markup=keyboard)
+
+
+@dp.callback_query(F.data.startswith("album:"))
+async def album_callback(callback: types.CallbackQuery):
+    user_id = callback.from_user.id
+    parts = callback.data.split(":")
+
+    try:
+        action = parts[1]
+
+        # ПЕРЕХОД МЕЖДУ СТРАНИЦАМИ
+
+        if action == "page":
+            page = int(parts[2])
+
+            await callback.answer()
+            await callback.message.delete()
+
+            await show_album_page(
+                callback.message,
+                user_id,
+                page
+            )
+            return
+
+        # ОТКРЫТИЕ ОТДЕЛЬНОЙ КАРТОЧКИ
+
+        if action == "view":
+            card_id = parts[2]
+            page = int(parts[3])
+
+            cards = get_album_cards()
+
+            card_index = next(
+                (i for i, c in enumerate(cards) if c["id"] == card_id),
+                None
+            )
+
+            if card_index is None:
+                await callback.answer(
+                    "Эта карточка сейчас недоступна.",
+                    show_alert=True
+                )
+                return
+
+        # ПЕРЕЛИСТЫВАНИЕ КАРТОЧЕК
+
+        elif action == "detail":
+            card_index = int(parts[2])
+            page = int(parts[3])
+
+            cards = get_album_cards()
+
+            if card_index < 0 or card_index >= len(cards):
+                await callback.answer(
+                    "Карточка не найдена.",
+                    show_alert=True
+                )
+                return
+
+        else:
+            await callback.answer()
+            return
+
+        card = cards[card_index]
+
+        amount = get_card_count(user_id, card["id"])
+
+        ownership = (
+            f"✅ В коллекции: {amount} шт."
+            if amount
+            else "🔒 Пока не получена"
+        )
+
+        caption = (
+            f"{card['emoji']} {card['name']}\n"
+            "━━━━━━━━━━━━━━\n"
+            f"💎 Редкость: {card['rarity']}\n"
+            f"📦 {ownership}\n"
+            f"🃏 Карточка {card_index + 1}/{len(cards)}"
+        )
+
+        keyboard = card_detail_keyboard(card_index, page)
+
+        await callback.answer()
+        await callback.message.delete()
+
+        try:
+            await callback.message.answer_photo(
+                photo=card["image"],
+                caption=caption,
+                reply_markup=keyboard
+            )
+
+        except Exception as e:
+            logging.error(
+                f"Album card image error ({card['id']}): {e}"
+            )
+
+            await callback.message.answer(
+                caption +
+                "\n\n⚠️ Не удалось загрузить изображение. "
+                "Проверь, что в поле image указана прямая ссылка на файл картинки.",
+                reply_markup=keyboard
+            )
+
+    except (ValueError, IndexError):
+        await callback.answer(
+            "Не удалось открыть карточку. Попробуй ещё раз.",
+            show_alert=True
+        )
 
 
 # ==========================================
-# 7. ЗАПУСК БОТА
+# 10. ПОМОЩЬ
+# ==========================================
+
+@dp.message(Command("help"))
+async def cmd_help(message: types.Message):
+    await message.answer(
+        "📚 СПИСОК КОМАНД\n"
+        "━━━━━━━━━━━━━━\n\n"
+
+        "🃏 КАРТОЧКИ\n"
+        "/roll — выбить карточку\n"
+        "/cards — прогресс коллекции\n"
+        "/inventory — твои карточки\n\n"
+
+        "🍔 ДРУГОЕ\n"
+        "/start — приветствие\n"
+        "/help — список команд\n"
+        "/whatsnew — последние обновления\n\n"
+
+        "━━━━━━━━━━━━━━\n"
+        "Приятной игры! 🍔"
+    )
+
+
+# ==========================================
+# 11. ПОСЛЕДНИЕ ОБНОВЛЕНИЯ
+# ==========================================
+
+@dp.message(Command("whatsnew"))
+async def cmd_whatsnew(message: types.Message):
+    await message.answer(
+        "📋 ПОСЛЕДНИЕ ОБНОВЛЕНИЯ\n"
+        "━━━━━━━━━━━━━━\n\n"
+
+        "🆕 Версия 2.0\n\n"
+
+        "➕ ДОБАВЛЕНО:\n"
+        "• Новые карточки\n"
+        "• Новая редкость — лимитка\n"
+        "• Команда /help\n"
+        "• Команда /whatsnew\n\n"
+
+        "➖ УДАЛЕНО:\n"
+        "• Система погоды\n"
+        "• Обратный отсчёт\n\n"
+
+        "🔧 ИЗМЕНЕНО:\n"
+        "• Компактный альбом карточек\n\n"
+
+        "━━━━━━━━━━━━━━\n"
+        "ыыы авторы кодер chatgpt.com,ну типа идеи @r0mezx,хостинг @cloudpassword"
+    )
+
+
+# ==========================================
+# 12. ЗАПУСК БОТА
 # ==========================================
 
 async def main():
