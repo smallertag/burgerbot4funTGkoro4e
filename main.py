@@ -92,7 +92,7 @@ async def answer_insult(message: types.Message):
 # ==========================================
 
 DB_NAME = "cards.db"
-CARD_COOLDOWN = 12 * 60 * 60
+CARD_COOLDOWN = 6 * 60 * 60
 
 CARDS = [
 
@@ -394,7 +394,7 @@ async def cmd_roll(message: types.Message):
         f"{result_text}\n"
         f"📦 Теперь у тебя таких: {previous_amount + 1}\n"
         f"━━━━━━━━━━━━━━\n"
-        f"⏳ Следующая попытка через 12 часов"
+        f"⏳ Следующая попытка через {CARD_COOLDOWN // 3600} часов"
     )
 
     image = card["image"]
@@ -783,7 +783,8 @@ async def cmd_whatsnew(message: types.Message):
         "• Обратный отсчёт\n\n"
 
         "🔧 ИЗМЕНЕНО:\n"
-        "• Компактный альбом карточек\n\n"
+        "• Компактный альбом карточек\n"
+        "• Кулдаун на выбивание карточек — 6 часов вместо 12\n\n"
 
         "━━━━━━━━━━━━━━\n"
         "ыыы авторы кодер chatgpt.com,ну типа идеи @r0mezx,хостинг @cloudpassword"
