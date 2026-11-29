@@ -120,7 +120,7 @@ CARDS = [
         "rarity": "Обычная",
         "emoji": "🍔",
         "weight": 50 / 3,
-        "image": "https://ibb.co/XZkXDwqNУ"
+        "image": "https://ibb.co/XZkXDwqN"
     },
 
     # НЕОБЫЧНЫЕ
