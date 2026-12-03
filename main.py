@@ -23,7 +23,7 @@ bot = Bot(token=TOKEN)
 dp = Dispatcher()
 
 MOSCOW_TZ = timezone(timedelta(hours=3))
-DB_NAME = "cards.db"
+DB_NAME = "/app/data/cards.db"
 
 PROMO_CODE = "NEWYEAR2027"
 PROMO_FREE_ROLLS = 3
