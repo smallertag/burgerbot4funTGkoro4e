@@ -14,28 +14,51 @@ from aiogram.dispatcher.middlewares.base import BaseMiddleware
 # НАСТРОЙКИ
 # ==========================================
 
-TOKEN = os.getenv(
-    "BOT_TOKEN",
-    "привет"
-)
+DEFAULT_TOKEN = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"
+TOKEN = os.getenv("BOT_TOKEN", DEFAULT_TOKEN)  # Токен задаётся переменной окружения BOT_TOKEN
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
 
 MOSCOW_TZ = timezone(timedelta(hours=3))
-DB_NAME = "/app/data/cards.db"
+# В контейнере база лежит в /app/data, локально — рядом с main.py.
+DB_NAME = os.getenv("DB_NAME") or ("/app/data/cards.db" if os.path.isdir("/app/data") else "cards.db")
 
 PROMO_CODE = "NEWYEAR2027"
-PROMO_FREE_ROLLS = 3
+PROMO_FREE_ROLLS = 5
 CANDY_ROLL_PRICE = 500
+ADMIN_IDS = {123456789}  # ЗАМЕНИ 123456789 НА СВОЙ TELEGRAM ID
+DOUBLE_DROP_CHANCE = 0.005  # 0.5% шанс получить две карты за один ролл
+INVENTORY_PER_PAGE = 8
+ACHIEVEMENTS_EXCLUDED_FROM_PROGRESS = {"happy_new_year", "all_limited"}
 
 NEW_YEAR = datetime(2027, 1, 1, 0, 0, 0, tzinfo=MOSCOW_TZ)
 
 
 def current_cooldown():
-    if datetime.now(MOSCOW_TZ) < NEW_YEAR:
-        return 4 * 60 * 60
-    return 6 * 60 * 60
+    try:
+        with db_connect() as conn:
+            row = conn.execute("SELECT value FROM bot_settings WHERE setting='cooldown'").fetchone()
+        if row and row[0] != "auto":
+            return max(60, int(row[0]))
+    except Exception:
+        pass
+    return 4 * 60 * 60 if datetime.now(MOSCOW_TZ) < NEW_YEAR else 6 * 60 * 60
+
+
+def currency_name():
+    now = datetime.now(MOSCOW_TZ)
+    # Название ресурса меняется по календарю, само количество в БД сохраняется.
+    if now.month == 10:
+        return "тыквы"
+    if (now.month == 12 and now.day >= 15) or (now.month == 1 and now.day <= 10):
+        return "новогодние леденцы"
+    return "монеты"
+
+
+def currency_emoji():
+    name = currency_name()
+    return "🎃" if name == "тыквы" else ("🍭" if "леденцы" in name else "🪙")
 
 
 # ==========================================
@@ -70,6 +93,10 @@ REWARDS = {
     "ЛИМИТКА": {
         "points": 35,
         "candies": 150
+    },
+    "БОЖЕСТВЕННАЯ": {
+        "points": 100,
+        "candies": 500
     }
 }
 
@@ -92,13 +119,15 @@ async def cmd_start(message: types.Message):
         "🃏 Команды:\n"
         "/roll — выбить карточку\n"
         "/cards — посмотреть альбом\n"
+        "/achievements — достижения\n"
         "/inventory — посмотреть коллекцию\n"
         "/top — таблица лидеров\n"
-        "/candies — конфеты и очки\n"
+        "/candies — монеты и очки\n"
         "/buyroll — купить попытку\n"
         "/promo — активировать промокод\n"
         "/help — список команд\n"
-        "/whatsnew — последние обновления"
+        "/whatsnew — последние обновления\n"
+        "/adminpanel — панель администратора"
     )
 
 
@@ -329,11 +358,22 @@ CARDS = [
         "image": "https://ibb.co/m5VNqV74"
     },
 
-    # ЛИМИТКИ
+    # БОЖЕСТВЕННАЯ — отдельная редкость с одной карточкой (один слот)
+    {
+        "id": "divine_burger",
+        "name": "Божественный бургер",
+        "rarity": "БОЖЕСТВЕННАЯ",
+        "emoji": "🌌",
+        "weight": 0.02,
+        "image": ""
+    },
 
+    # ЛИМИТКИ 27 ГОДА — это НЕ отдельная редкость.
+    # Все карточки ниже входят в обычную редкость "ЛИМИТКА"
+    # и доступны только до 1 января 2027 года (NEW_YEAR).
     {
         "id": "new_year_2027",
-        "name": "НОВОГОДНИЙ СТОЛ. оно жаждает пищи 4 (2023)",
+        "name": "Лимитка 27 года: Новогодний стол",
         "rarity": "ЛИМИТКА",
         "emoji": "🎄",
         "weight": 1.5,
@@ -342,11 +382,66 @@ CARDS = [
     },
     {
         "id": "limited_2",
-        "name": "ТАМ ПЕЛЬМЕНИ И ОЛИВЬЕ. оно жаждает пищи 4 (2023)",
+        "name": "Лимитка 27 года: Пельмени и оливье",
         "rarity": "ЛИМИТКА",
         "emoji": "🎄",
         "weight": 1.5,
         "image": "https://ibb.co/vCc9YnmK",
+        "limited": True
+    },
+    # Добавь ссылки на изображения вместо пустых строк, когда подготовишь картинки.
+    {
+        "id": "ny27_common_1",
+        "name": "Лимитка 27 года: Мандариновый бургер",
+        "rarity": "ЛИМИТКА",
+        "emoji": "🍭",
+        "weight": 16.67,
+        "image": "",
+        "limited": True
+    },
+    {
+        "id": "ny27_common_2",
+        "name": "Лимитка 27 года: Снежный бургер",
+        "rarity": "ЛИМИТКА",
+        "emoji": "🍭",
+        "weight": 16.67,
+        "image": "",
+        "limited": True
+    },
+    {
+        "id": "ny27_rare_1",
+        "name": "Лимитка 27 года: Праздничный бургер",
+        "rarity": "ЛИМИТКА",
+        "emoji": "🍭",
+        "weight": 7.5,
+        "image": "",
+        "limited": True
+    },
+    {
+        "id": "ny27_rare_2",
+        "name": "Лимитка 27 года: Северное сияние",
+        "rarity": "ЛИМИТКА",
+        "emoji": "🍭",
+        "weight": 7.5,
+        "image": "",
+        "limited": True
+    },
+    {
+        "id": "ny27_epic",
+        "name": "Лимитка 27 года: Золотая ёлка",
+        "rarity": "ЛИМИТКА",
+        "emoji": "🍭",
+        "weight": 3.5,
+        "image": "",
+        "limited": True
+    },
+    {
+        "id": "ny27_legendary",
+        "name": "Лимитка 27 года: Королевский праздник",
+        "rarity": "ЛИМИТКА",
+        "emoji": "🍭",
+        "weight": 1.5,
+        "image": "",
         "limited": True
     }
 ]
@@ -369,15 +464,13 @@ def get_available_cards():
 
 def get_card_odds(card):
     available = get_available_cards()
-    total_weight = sum(c["weight"] for c in available)
-
+    total_weight = sum(get_effective_weight(c) for c in available)
+    weight = get_effective_weight(card)
     if card not in available or total_weight <= 0:
         return "Недоступна"
-
-    chance = card["weight"] / total_weight
+    chance = weight / total_weight
     percent = chance * 100
-    denominator = round(1 / chance)
-
+    denominator = max(1, round(1 / chance))
     return f"≈ 1 из {denominator} ({percent:.3f}%)"
 
 
@@ -386,7 +479,7 @@ def get_random_card():
 
     return random.choices(
         available,
-        weights=[card["weight"] for card in available],
+        weights=[get_effective_weight(card) for card in available],
         k=1
     )[0]
 
@@ -444,6 +537,31 @@ def init_cards_db():
                 chat_title TEXT
             )
         """)
+
+        # Дополнительные таблицы обновления 3.5
+        conn.execute("""CREATE TABLE IF NOT EXISTS achievements (
+            user_id INTEGER, achievement_id TEXT, earned_at INTEGER,
+            PRIMARY KEY(user_id, achievement_id))""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS user_progress (
+            user_id INTEGER PRIMARY KEY, total_rolls INTEGER DEFAULT 0,
+            candies_spent INTEGER DEFAULT 0, common_streak INTEGER DEFAULT 0,
+            high_streak INTEGER DEFAULT 0, rolls_since_secret INTEGER DEFAULT 0)""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS admin_users (
+            user_id INTEGER PRIMARY KEY)""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS bot_settings (
+            setting TEXT PRIMARY KEY, value TEXT)""")
+        # Миграция старой базы без удаления коллекций и статистики
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(user_stats)")}
+        for column, definition in (
+            ("username", "TEXT"), ("full_name", "TEXT"),
+            ("free_rolls", "INTEGER DEFAULT 0")
+        ):
+            if column not in columns:
+                conn.execute(f"ALTER TABLE user_stats ADD COLUMN {column} {definition}")
+        for admin_id in ADMIN_IDS:
+            conn.execute("INSERT OR IGNORE INTO admin_users(user_id) VALUES (?)", (admin_id,))
+        conn.execute("INSERT OR IGNORE INTO bot_settings(setting, value) VALUES ('cooldown', 'auto')")
+        conn.execute("INSERT OR IGNORE INTO bot_settings(setting, value) VALUES ('double_drop', '0.005')")
 
 
 def register_user(user):
@@ -633,11 +751,11 @@ def get_remaining_cooldown(user_id):
 # ==========================================
 
 async def broadcast_rare_card(user, card):
-    if card["rarity"] not in ("СЕКРЕТНАЯ", "ЛИМИТКА"):
+    if card["rarity"] not in ("СЕКРЕТНАЯ", "ЛИМИТКА", "БОЖЕСТВЕННАЯ"):
         return
 
     username = (
-        f"@{user.username}"
+        user.username
         if user.username
         else user.full_name
     )
@@ -679,99 +797,157 @@ async def broadcast_rare_card(user, card):
 # 8. ВЫБИВАНИЕ КАРТОЧКИ
 # ==========================================
 
-async def perform_roll(message, free_roll=False, bought_roll=False):
-    user = message.from_user
-    user_id = user.id
-
-    now = int(datetime.now(timezone.utc).timestamp())
-
-    stats = get_user_stats(user_id)
-
-    if free_roll:
-        if stats["free_rolls"] <= 0:
-            await message.answer("У тебя нет бесплатных попыток.")
-            return
-
+def get_effective_weight(card):
+    try:
         with db_connect() as conn:
-            conn.execute("""
-                UPDATE user_stats
-                SET free_rolls = free_rolls - 1
-                WHERE user_id = ? AND free_rolls > 0
-            """, (user_id,))
+            row = conn.execute("SELECT value FROM bot_settings WHERE setting=?", (f"weight:{card['id']}",)).fetchone()
+        return max(0.0001, float(row[0])) if row else float(card["weight"])
+    except Exception:
+        return float(card["weight"])
 
-    elif bought_roll:
-        if stats["candies"] < CANDY_ROLL_PRICE:
-            await message.answer("Недостаточно конфет!")
-            return
 
-        with db_connect() as conn:
-            conn.execute("""
-                UPDATE user_stats
-                SET candies = candies - ?
-                WHERE user_id = ?
-            """, (CANDY_ROLL_PRICE, user_id))
-
-    else:
-        set_last_roll(user_id, now)
-
-    card = get_random_card()
-
-    previous_amount = get_card_count(user_id, card["id"])
-    duplicate = previous_amount > 0
-
-    add_card(user_id, card["id"])
-    add_rewards(user_id, card["rarity"])
-
-    stats = get_user_stats(user_id)
-
-    if duplicate:
-        result_text = "🔁 ПОВТОРКА! Такая карточка уже есть."
-    else:
-        result_text = "✨ НОВАЯ КАРТОЧКА! Поздравляем!"
-
-    reward = REWARDS[card["rarity"]]
-    odds = get_card_odds(card)
-
-    if free_roll:
-        roll_text = "🎁 Использована бесплатная попытка"
-    elif bought_roll:
-        roll_text = "🍬 Куплена за 500 конфет"
-    else:
-        roll_text = (
-            f"⏳ Следующая попытка через "
-            f"{current_cooldown() // 3600} часов"
+def award_achievement(user_id, achievement_id):
+    with db_connect() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO achievements(user_id, achievement_id, earned_at) VALUES (?, ?, ?)",
+            (user_id, achievement_id, int(datetime.now(timezone.utc).timestamp()))
         )
 
+
+ACHIEVEMENTS = [
+    ("rumor", "IT'S JUST A RUMOR", "Выбить карточку божественной редкости", True),
+    ("full_roster", "FULL ROSTER", "Собрать все обычные карточки, кроме лимиток", True),
+    ("better_luck", "BETTER LUCK NEXT TIME", "Три обычные карточки подряд", True),
+    ("triple", "OHH BABY A TRIPLE", "Три особые редкие карточки подряд", True),
+    ("luck_draw", "LUCK OF THE DRAW", "Выбить любую лимитированную карточку", True),
+    ("spender", "LITTLE SPENDER", "Потратить 2000 монет за всё время", True),
+    ("at_what_cost", "AT WHAT COST", "После 10 роллов выбить секретную карточку", True),
+    ("happy_new_year", "HAPPY NEW YEAR", "Выбить новогоднюю лимитку", False),
+    ("all_limited", "WHO THE HELL ARE YOU?", "Собрать все лимитированные карточки", False),
+]
+
+
+def check_collection_achievements(user_id):
+    inv = get_inventory(user_id)
+    # Божественная карточка не входит в обычный ростер — она для отдельной ачивки.
+    normal_cards = [
+        c for c in CARDS
+        if not c.get("limited") and c["rarity"] != "БОЖЕСТВЕННАЯ"
+    ]
+    if normal_cards and all(inv.get(c["id"], 0) > 0 for c in normal_cards):
+        award_achievement(user_id, "full_roster")
+    limited = [c for c in CARDS if c.get("limited")]
+    if limited and all(inv.get(c["id"], 0) > 0 for c in limited):
+        award_achievement(user_id, "all_limited")
+
+
+def update_roll_progress(user_id, card, count_spin=True):
+    with db_connect() as conn:
+        conn.execute("INSERT OR IGNORE INTO user_progress(user_id) VALUES (?)", (user_id,))
+        row = conn.execute("""SELECT total_rolls, common_streak, high_streak, rolls_since_secret
+                              FROM user_progress WHERE user_id=?""", (user_id,)).fetchone()
+        total, common_streak, high_streak, since_secret = row
+        if count_spin:
+            total += 1
+        common_streak = common_streak + 1 if card["rarity"] == "Обычная" else 0
+        high_rarities = {"Легендарная", "СЕКРЕТНАЯ", "ЛИМИТКА", "БОЖЕСТВЕННАЯ"}
+        high_streak = high_streak + 1 if card["rarity"] in high_rarities else 0
+        since_secret = 0 if card["rarity"] == "СЕКРЕТНАЯ" else since_secret + 1
+        conn.execute("""UPDATE user_progress SET total_rolls=?, common_streak=?,
+                        high_streak=?, rolls_since_secret=? WHERE user_id=?""",
+                     (total, common_streak, high_streak, since_secret, user_id))
+    if card["rarity"] == "БОЖЕСТВЕННАЯ":
+        award_achievement(user_id, "rumor")
+    if common_streak >= 3:
+        award_achievement(user_id, "better_luck")
+    if high_streak >= 3:
+        award_achievement(user_id, "triple")
+    if card.get("limited"):
+        award_achievement(user_id, "luck_draw")
+        if card["id"].startswith("ny27_") or card["id"] in {"new_year_2027", "limited_2"}:
+            award_achievement(user_id, "happy_new_year")
+    if card["rarity"] == "СЕКРЕТНАЯ" and total >= 10:
+        award_achievement(user_id, "at_what_cost")
+    check_collection_achievements(user_id)
+
+
+async def deliver_card(message, user, card, duplicate_note="", count_spin=True):
+    user_id = user.id
+    previous_amount = get_card_count(user_id, card["id"])
+    add_card(user_id, card["id"])
+    add_rewards(user_id, card["rarity"])
+    update_roll_progress(user_id, card, count_spin=count_spin)
+    stats = get_user_stats(user_id)
+    reward = REWARDS.get(card["rarity"], {"points": 100, "candies": 500})
+    odds = get_card_odds(card)
+    currency = currency_name()
     caption = (
         f"{card['emoji']} ТЕБЕ ВЫПАЛА КАРТОЧКА!\n"
         "━━━━━━━━━━━━━━\n\n"
         f"📌 Название: {card['name']}\n"
         f"💎 Редкость: {card['rarity']}\n"
         f"🎲 Шанс выпадения: {odds}\n\n"
-        f"{result_text}\n"
+        f"{'🔁 ПОВТОРКА!' if previous_amount else '✨ НОВАЯ КАРТОЧКА!'} {duplicate_note}\n"
         f"📦 Теперь у тебя таких: {previous_amount + 1}\n\n"
         f"⭐ Очки: +{reward['points']}\n"
-        f"🍬 Конфеты: +{reward['candies']}\n\n"
+        f"{currency_emoji()} {currency.capitalize()}: +{reward['candies']}\n\n"
         f"🏆 Всего очков: {stats['points']}\n"
-        f"🍬 Всего конфет: {stats['candies']}\n\n"
-        f"{roll_text}"
+        f"{currency_emoji()} Всего {currency}: {stats['candies']}"
     )
-
-    image = card["image"]
-
+    image = card.get("image", "")
     if image.startswith(("https://", "http://")):
         try:
-            await message.answer_photo(
-                photo=image,
-                caption=caption
-            )
+            await message.answer_photo(photo=image, caption=caption)
         except Exception as e:
-            logging.error(f"Card image error: {e}")
+            logging.warning(f"Не удалось отправить изображение {card['id']}: {e}")
             await message.answer(caption)
     else:
-        await message.answer(caption)
-
+        await message.answer(caption + "\n\n🖼 Изображение карточки скоро появится.")
     await broadcast_rare_card(user, card)
+
+
+async def perform_roll(message, free_roll=False, bought_roll=False):
+    user = message.from_user
+    user_id = user.id
+    now = int(datetime.now(timezone.utc).timestamp())
+    stats = get_user_stats(user_id)
+
+    if free_roll:
+        with db_connect() as conn:
+            cur = conn.execute("UPDATE user_stats SET free_rolls=free_rolls-1 WHERE user_id=? AND free_rolls>0", (user_id,))
+            if cur.rowcount == 0:
+                await message.answer("У тебя нет бесплатных попыток.")
+                return
+    elif bought_roll:
+        if stats["candies"] < CANDY_ROLL_PRICE:
+            await message.answer(f"Недостаточно {currency_name()}!")
+            return
+        with db_connect() as conn:
+            conn.execute("UPDATE user_stats SET candies=candies-? WHERE user_id=?", (CANDY_ROLL_PRICE, user_id))
+            conn.execute("INSERT OR IGNORE INTO user_progress(user_id) VALUES (?)", (user_id,))
+            conn.execute("UPDATE user_progress SET candies_spent=candies_spent+? WHERE user_id=?", (CANDY_ROLL_PRICE, user_id))
+        with db_connect() as conn:
+            spent = conn.execute("SELECT candies_spent FROM user_progress WHERE user_id=?", (user_id,)).fetchone()[0]
+        if spent >= 2000:
+            award_achievement(user_id, "spender")
+    else:
+        set_last_roll(user_id, now)
+
+    card = get_random_card()
+    await deliver_card(message, user, card)
+
+    # Очень редкий шанс получить вторую карточку в том же ролле.
+    chance = DOUBLE_DROP_CHANCE
+    try:
+        with db_connect() as conn:
+            row = conn.execute("SELECT value FROM bot_settings WHERE setting='double_drop'").fetchone()
+        if row:
+            chance = max(0.0, min(0.25, float(row[0])))
+    except Exception:
+        pass
+    if random.random() < chance:
+        second = get_random_card()
+        await deliver_card(message, user, second, "🎉 ДВОЙНОЕ ВЫПАДЕНИЕ! Вторая карточка!", count_spin=False)
 
 
 @dp.message(Command("roll"))
@@ -794,7 +970,7 @@ async def cmd_roll(message: types.Message):
         await message.answer(
             "⏳ Ты уже выбивал карточку!\n\n"
             f"Следующая попытка через: {hours} ч. {minutes} мин.\n\n"
-            "🍬 Можно купить дополнительную попытку за 500 конфет: "
+            f"{currency_emoji()} Можно купить дополнительную попытку за {CANDY_ROLL_PRICE} {currency_name()}: "
             "/buyroll"
         )
         return
@@ -822,7 +998,7 @@ async def cmd_buyroll(message: types.Message):
 
     if stats["candies"] < CANDY_ROLL_PRICE:
         await message.answer(
-            "🍬 Недостаточно конфет!\n\n"
+            f"{currency_emoji()} Недостаточно {currency_name()}!\n\n"
             f"Нужно: {CANDY_ROLL_PRICE}\n"
             f"У тебя: {stats['candies']}"
         )
@@ -879,7 +1055,7 @@ async def cmd_promo(message: types.Message):
 
     await message.answer(
         "🎄 ПРОМОКОД АКТИВИРОВАН!\n\n"
-        "🎁 Ты получил 3 бесплатные попытки!\n"
+        f"🎁 Ты получил {PROMO_FREE_ROLLS} бесплатных попыток!\n"
         "Используй /roll."
     )
 
@@ -891,15 +1067,16 @@ async def cmd_promo(message: types.Message):
 @dp.message(Command("candies"))
 async def cmd_candies(message: types.Message):
     stats = get_user_stats(message.from_user.id)
-
+    currency = currency_name()
+    emoji = currency_emoji()
     await message.answer(
-        "🍬 ТВОИ РЕСУРСЫ\n"
+        "🪙 ТВОИ РЕСУРСЫ\n"
         "━━━━━━━━━━━━━━\n\n"
         f"⭐ Очки: {stats['points']}\n"
-        f"🍬 Конфеты: {stats['candies']}\n"
+        f"{emoji} {currency.capitalize()}: {stats['candies']}\n"
         f"🎁 Бесплатные попытки: {stats['free_rolls']}\n\n"
         "━━━━━━━━━━━━━━\n"
-        f"🛒 Дополнительная попытка: {CANDY_ROLL_PRICE} конфет\n"
+        f"🛒 Дополнительная попытка: {CANDY_ROLL_PRICE} {currency}\n"
         "Команда: /buyroll"
     )
 
@@ -933,7 +1110,7 @@ async def cmd_top(message: types.Message):
         user_id, points, username, full_name = row
 
         if username:
-            name = f"@{username}"
+            name = username
         elif full_name:
             name = full_name
         else:
@@ -959,355 +1136,389 @@ async def cmd_top(message: types.Message):
 # 13. ИНВЕНТАРЬ
 # ==========================================
 
+def inventory_keyboard(page, total_pages):
+    nav = []
+    if page > 0:
+        nav.append(types.InlineKeyboardButton(text="⬅️", callback_data=f"inv:{page-1}"))
+    nav.append(types.InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="inv:noop"))
+    if page < total_pages - 1:
+        nav.append(types.InlineKeyboardButton(text="➡️", callback_data=f"inv:{page+1}"))
+    return types.InlineKeyboardMarkup(inline_keyboard=[nav])
+
+
+def render_inventory(user_id, page=0):
+    inventory = get_inventory(user_id)
+    owned = [c for c in CARDS if inventory.get(c["id"], 0) > 0]
+    total_pages = max(1, (len(owned) + INVENTORY_PER_PAGE - 1) // INVENTORY_PER_PAGE)
+    page = max(0, min(page, total_pages - 1))
+    selected = owned[page * INVENTORY_PER_PAGE:(page + 1) * INVENTORY_PER_PAGE]
+    lines = ["📦 ТВОЯ КОЛЛЕКЦИЯ", "━━━━━━━━━━━━━━", ""]
+    if not owned:
+        lines += ["Коллекция пока пуста.", "Используй /roll, чтобы выбить первую карточку."]
+    else:
+        for card in selected:
+            lines.append(f"{card['emoji']} {card['name']} ×{inventory[card['id']]}")
+            lines.append(f"   💎 {card['rarity']}")
+        lines += ["", f"📊 Карточек: {len(owned)}/{len(CARDS)}"]
+    lines += ["", f"📄 Страница {page+1}/{total_pages}"]
+    return "\n".join(lines), inventory_keyboard(page, total_pages)
+
+
 @dp.message(Command("inventory"))
 async def cmd_inventory(message: types.Message):
-    user_id = message.from_user.id
-    inventory = get_inventory(user_id)
+    text, keyboard = render_inventory(message.from_user.id, 0)
+    await message.answer(text, reply_markup=keyboard)
 
-    if not inventory:
-        await message.answer(
-            "📦 Твоя коллекция пока пуста!\n\n"
-            "Используй /roll, чтобы выбить первую карточку."
-        )
+
+@dp.callback_query(F.data.startswith("inv:"))
+async def inventory_callback(callback: types.CallbackQuery):
+    if callback.data == "inv:noop":
+        await callback.answer()
         return
-
-    result = (
-        "📦 ТВОЯ КОЛЛЕКЦИЯ\n"
-        "━━━━━━━━━━━━━━\n\n"
-    )
-
-    for card in CARDS:
-        amount = inventory.get(card["id"], 0)
-
-        if amount > 0:
-            result += (
-                f"{card['emoji']} {card['name']}\n"
-                f"💎 {card['rarity']}\n"
-                f"📦 Количество: {amount}\n\n"
-            )
-
-    result += "━━━━━━━━━━━━━━"
-
-    await message.answer(result)
+    page = int(callback.data.split(":")[1])
+    text, keyboard = render_inventory(callback.from_user.id, page)
+    try:
+        await callback.message.edit_text(text, reply_markup=keyboard)
+    except Exception:
+        pass
+    await callback.answer()
 
 
 # ==========================================
-# 14. АЛЬБОМ
+# 14. АЛЬБОМ — редактирование одного сообщения
 # ==========================================
 
 CARDS_PER_PAGE = 5
 
 
 def get_album_cards():
-    # В альбоме остаются и завершившиеся лимитки.
     return CARDS
 
 
-def album_keyboard(page=0):
+def album_keyboard(page, owner_id):
     cards = get_album_cards()
-
-    total_pages = max(
-        1,
-        (len(cards) + CARDS_PER_PAGE - 1) // CARDS_PER_PAGE
-    )
-
+    total_pages = max(1, (len(cards) + CARDS_PER_PAGE - 1) // CARDS_PER_PAGE)
     page = max(0, min(page, total_pages - 1))
-
-    start = page * CARDS_PER_PAGE
-    page_cards = cards[start:start + CARDS_PER_PAGE]
-
     buttons = []
-    row = []
-
-    for card in page_cards:
-        row.append(
-            types.InlineKeyboardButton(
-                text=f"{card['emoji']} {card['name']}",
-                callback_data=f"album:view:{card['id']}:{page}"
-            )
-        )
-
-        if len(row) == 2:
-            buttons.append(row)
-            row = []
-
-    if row:
-        buttons.append(row)
-
-    navigation = []
-
+    for card in cards[page * CARDS_PER_PAGE:(page + 1) * CARDS_PER_PAGE]:
+        buttons.append([types.InlineKeyboardButton(
+            text=f"{card['emoji']} {card['name'][:35]}",
+            callback_data=f"album:view:{card['id']}:{page}:{owner_id}"
+        )])
+    nav = []
     if page > 0:
-        navigation.append(
-            types.InlineKeyboardButton(
-                text="⬅️ Назад",
-                callback_data=f"album:page:{page - 1}"
-            )
-        )
-
+        nav.append(types.InlineKeyboardButton(text="⬅️ Назад", callback_data=f"album:page:{page-1}:{owner_id}"))
+    nav.append(types.InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data=f"album:noop:{owner_id}"))
     if page < total_pages - 1:
-        navigation.append(
-            types.InlineKeyboardButton(
-                text="Вперёд ➡️",
-                callback_data=f"album:page:{page + 1}"
-            )
-        )
-
-    if navigation:
-        buttons.append(navigation)
-
-    return (
-        types.InlineKeyboardMarkup(inline_keyboard=buttons),
-        page,
-        total_pages
-    )
+        nav.append(types.InlineKeyboardButton(text="Вперёд ➡️", callback_data=f"album:page:{page+1}:{owner_id}"))
+    buttons.append(nav)
+    return types.InlineKeyboardMarkup(inline_keyboard=buttons), total_pages
 
 
-def card_detail_keyboard(card_index, page):
-    cards = get_album_cards()
-    buttons = []
-    navigation = []
-
-    if card_index > 0:
-        navigation.append(
-            types.InlineKeyboardButton(
-                text="⬅️ Предыдущая",
-                callback_data=f"album:detail:{card_index - 1}:{page}"
-            )
-        )
-
-    if card_index < len(cards) - 1:
-        navigation.append(
-            types.InlineKeyboardButton(
-                text="Следующая ➡️",
-                callback_data=f"album:detail:{card_index + 1}:{page}"
-            )
-        )
-
-    if navigation:
-        buttons.append(navigation)
-
-    buttons.append([
-        types.InlineKeyboardButton(
-            text="📚 К списку карточек",
-            callback_data=f"album:page:{page}"
-        )
-    ])
-
-    return types.InlineKeyboardMarkup(inline_keyboard=buttons)
-
-
-async def show_album_page(target, user_id, page=0):
+def album_page_caption(user_id, page):
     inventory = get_inventory(user_id)
     cards = get_album_cards()
-
-    keyboard, page, total_pages = album_keyboard(page)
-
-    result = (
-        "🃏 КОЛЛЕКЦИОННЫЙ АЛЬБОМ\n"
-        "━━━━━━━━━━━━━━\n"
-        "Нажми на карточку, чтобы посмотреть её изображение.\n\n"
-    )
-
-    start = page * CARDS_PER_PAGE
-
-    for card in cards[start:start + CARDS_PER_PAGE]:
+    keyboard, total_pages = album_keyboard(page, user_id)
+    lines = ["🃏 КОЛЛЕКЦИОННЫЙ АЛЬБОМ", "━━━━━━━━━━━━━━"]
+    for card in cards[page*CARDS_PER_PAGE:(page+1)*CARDS_PER_PAGE]:
         amount = inventory.get(card["id"], 0)
+        status = f"✅ Есть: {amount} шт." if amount else "🔒 Не получена"
+        lines.append(f"{card['emoji']} {card['name']} — {status}")
+    lines.append(f"\n📄 Страница {page+1}/{total_pages}")
+    return "\n".join(lines), keyboard
 
-        status = (
-            f"✅ Есть: {amount} шт."
-            if amount
-            else "🔒 Пока не получена"
-        )
 
-        if card.get("limited") and not is_limited_available():
-            status += " | ⌛ Событие завершено"
-
-        result += (
-            f"{card['emoji']} {card['name']} — {status}\n"
-        )
-
-    result += f"\n📄 Страница {page + 1}/{total_pages}"
-
-    await target.answer(result, reply_markup=keyboard)
+def album_detail_caption(user_id, card_index, page):
+    card = CARDS[card_index]
+    amount = get_card_count(user_id, card["id"])
+    odds = get_card_odds(card)
+    if card.get("limited") and not is_limited_available():
+        odds = "Событие завершено"
+    text = (f"{card['emoji']} {card['name']}\n━━━━━━━━━━━━━━\n"
+            f"💎 Редкость: {card['rarity']}\n🎲 Шанс: {odds}\n"
+            f"📦 В коллекции: {amount} шт.\n🃏 Карточка {card_index+1}/{len(CARDS)}")
+    rows = []
+    nav = []
+    if card_index > 0:
+        nav.append(types.InlineKeyboardButton(text="⬅️ Предыдущая", callback_data=f"album:detail:{card_index-1}:{page}:{user_id}"))
+    if card_index < len(CARDS)-1:
+        nav.append(types.InlineKeyboardButton(text="Следующая ➡️", callback_data=f"album:detail:{card_index+1}:{page}:{user_id}"))
+    if nav:
+        rows.append(nav)
+    rows.append([types.InlineKeyboardButton(text="📚 К списку карточек", callback_data=f"album:page:{page}:{user_id}")])
+    return text, types.InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 @dp.message(Command("cards"))
 async def cmd_cards(message: types.Message):
     user_id = message.from_user.id
     inventory = get_inventory(user_id)
-
-    rarities = [
-        ("Обычная", "🍔"),
-        ("Необычная", "🍗"),
-        ("Редкая", "💎"),
-        ("Эпическая", "✨"),
-        ("Легендарная", "🔥"),
-        ("СЕКРЕТНАЯ", "👑"),
-        ("ЛИМИТКА", "🎄")
-    ]
-
-    available_cards = get_album_cards()
-
-    result = (
-        "🃏 КОЛЛЕКЦИОННЫЙ АЛЬБОМ\n"
-        "━━━━━━━━━━━━━━\n\n"
-    )
-
-    total_collected = 0
-    total_cards = len(available_cards)
-
-    for rarity, emoji in rarities:
-        rarity_cards = [
-            card for card in available_cards
-            if card["rarity"] == rarity
-        ]
-
-        total = len(rarity_cards)
-
-        collected = sum(
-            1 for card in rarity_cards
-            if inventory.get(card["id"], 0) > 0
-        )
-
-        total_collected += collected
-
-        if total:
-            result += (
-                f"{emoji} {rarity}: {collected}/{total}\n"
-            )
-
-    result += (
-        "\n━━━━━━━━━━━━━━\n"
-        f"📊 Всего собрано: {total_collected}/{total_cards}\n\n"
-        "Нажми кнопку ниже, чтобы открыть карточки."
-    )
-
-    keyboard = types.InlineKeyboardMarkup(
-        inline_keyboard=[[
-            types.InlineKeyboardButton(
-                text="🖼 Открыть карточки",
-                callback_data="album:page:0"
-            )
-        ]]
-    )
-
-    await message.answer(result, reply_markup=keyboard)
+    rarities = ["Обычная", "Необычная", "Редкая", "Эпическая", "Легендарная", "СЕКРЕТНАЯ", "БОЖЕСТВЕННАЯ", "ЛИМИТКА"]
+    rarity_labels = {"ЛИМИТКА": "Лимитки 27 года"}
+    collected = sum(1 for c in CARDS if inventory.get(c["id"], 0) > 0)
+    lines = ["🃏 КОЛЛЕКЦИОННЫЙ АЛЬБОМ", "━━━━━━━━━━━━━━"]
+    for rarity in rarities:
+        subset = [c for c in CARDS if c["rarity"] == rarity]
+        if subset:
+            got = sum(1 for c in subset if inventory.get(c["id"], 0) > 0)
+            lines.append(f"💎 {rarity_labels.get(rarity, rarity)}: {got}/{len(subset)}")
+    lines += ["", f"📊 Собрано: {collected}/{len(CARDS)}", "Нажми кнопку, чтобы открыть карточки."]
+    caption = "\n".join(lines)
+    keyboard = types.InlineKeyboardMarkup(inline_keyboard=[[
+        types.InlineKeyboardButton(text="🖼 Открыть карточки", callback_data=f"album:page:0:{user_id}")
+    ]])
+    cover = CARDS[0].get("image", "")
+    if cover.startswith(("http://", "https://")):
+        try:
+            await message.answer_photo(photo=cover, caption=caption, reply_markup=keyboard)
+            return
+        except Exception:
+            pass
+    await message.answer(caption, reply_markup=keyboard)
 
 
 @dp.callback_query(F.data.startswith("album:"))
 async def album_callback(callback: types.CallbackQuery):
-    user_id = callback.from_user.id
     parts = callback.data.split(":")
-
     try:
-        action = parts[1]
-
+        owner_id = int(parts[-1])
+    except (ValueError, IndexError):
+        await callback.answer("Кнопка устарела.", show_alert=True)
+        return
+    if callback.from_user.id != owner_id:
+        await callback.answer("Это меню открыл не ты 🙂", show_alert=True)
+        return
+    action = parts[1]
+    if action == "noop":
+        await callback.answer()
+        return
+    try:
         if action == "page":
             page = int(parts[2])
-
-            await callback.answer()
-            await callback.message.delete()
-
-            await show_album_page(
-                callback.message,
-                user_id,
-                page
-            )
-            return
-
-        if action == "view":
-            card_id = parts[2]
-            page = int(parts[3])
-
-            cards = get_album_cards()
-
-            card_index = next(
-                (
-                    i for i, card in enumerate(cards)
-                    if card["id"] == card_id
-                ),
-                None
-            )
-
-            if card_index is None:
-                await callback.answer(
-                    "Эта карточка недоступна.",
-                    show_alert=True
-                )
-                return
-
+            text, keyboard = album_page_caption(owner_id, page)
+            cover = CARDS[min(page * CARDS_PER_PAGE, len(CARDS) - 1)].get("image", "")
+        elif action == "view":
+            card_id, page = parts[2], int(parts[3])
+            index = next(i for i, c in enumerate(CARDS) if c["id"] == card_id)
+            text, keyboard = album_detail_caption(owner_id, index, page)
+            cover = CARDS[index].get("image", "")
         elif action == "detail":
-            card_index = int(parts[2])
-            page = int(parts[3])
-
-            cards = get_album_cards()
-
-            if card_index < 0 or card_index >= len(cards):
-                await callback.answer(
-                    "Карточка не найдена.",
-                    show_alert=True
-                )
-                return
-
+            index, page = int(parts[2]), int(parts[3])
+            text, keyboard = album_detail_caption(owner_id, index, page)
+            cover = CARDS[index].get("image", "")
         else:
             await callback.answer()
             return
-
-        card = cards[card_index]
-
-        amount = get_card_count(user_id, card["id"])
-
-        ownership = (
-            f"✅ В коллекции: {amount} шт."
-            if amount
-            else "🔒 Пока не получена"
-        )
-
-        odds = get_card_odds(card)
-
-        if card.get("limited") and not is_limited_available():
-            odds = "Событие завершено"
-
-        caption = (
-            f"{card['emoji']} {card['name']}\n"
-            "━━━━━━━━━━━━━━\n"
-            f"💎 Редкость: {card['rarity']}\n"
-            f"🎲 Шанс: {odds}\n"
-            f"📦 {ownership}\n"
-            f"🃏 Карточка {card_index + 1}/{len(cards)}"
-        )
-
-        keyboard = card_detail_keyboard(card_index, page)
-
+        if callback.message.photo:
+            if cover.startswith(("http://", "https://")):
+                try:
+                    await callback.message.edit_media(
+                        media=types.InputMediaPhoto(media=cover, caption=text),
+                        reply_markup=keyboard
+                    )
+                except Exception:
+                    await callback.message.edit_caption(caption=text, reply_markup=keyboard)
+            else:
+                await callback.message.edit_caption(caption=text + "\n\n🖼 Изображение пока не добавлено.", reply_markup=keyboard)
+        else:
+            await callback.message.edit_text(text, reply_markup=keyboard)
         await callback.answer()
-        await callback.message.delete()
+    except Exception as e:
+        logging.warning(f"Album callback error: {e}")
+        await callback.answer("Не удалось обновить альбом.", show_alert=True)
 
-        image = card["image"]
 
-        if image.startswith(("https://", "http://")):
-            try:
-                await callback.message.answer_photo(
-                    photo=image,
-                    caption=caption,
-                    reply_markup=keyboard
-                )
-                return
 
-            except Exception as e:
-                logging.error(
-                    f"Album card image error ({card['id']}): {e}"
-                )
 
-        await callback.message.answer(
-            caption + "\n\n⚠️ Изображение пока не добавлено.",
-            reply_markup=keyboard
-        )
+# ==========================================
+# 14.5 ДОСТИЖЕНИЯ И АДМИН-ПАНЕЛЬ 3.5
+# ==========================================
 
+ADMIN_STATES = {}
+
+
+def is_admin(user_id):
+    with db_connect() as conn:
+        return conn.execute("SELECT 1 FROM admin_users WHERE user_id=?", (user_id,)).fetchone() is not None
+
+
+@dp.message(Command("achievements"))
+async def cmd_achievements(message: types.Message):
+    user_id = message.from_user.id
+    with db_connect() as conn:
+        earned = {r[0] for r in conn.execute(
+            "SELECT achievement_id FROM achievements WHERE user_id=?", (user_id,)
+        )}
+    visible = [a for a in ACHIEVEMENTS if a[0] != "scoundrel"]
+    countable = [a for a in visible if a[3]]
+    done = sum(1 for a in countable if a[0] in earned)
+    lines = ["🏆 ДОСТИЖЕНИЯ", "━━━━━━━━━━━━━━", f"📊 Прогресс: {done}/{len(countable)}", ""]
+    for aid, title, description, counts in visible:
+        status = "✅" if aid in earned else "🔒"
+        suffix = "" if counts else " · сезонное"
+        lines.append(f"{status} **{title}**{suffix}\n{description}")
+    await message.answer("\n\n".join(lines), parse_mode="Markdown")
+
+
+@dp.message(Command("okakset"))
+async def cmd_okakset(message: types.Message):
+    # Скрытая ачивка: не показывается в списке и не входит в прогресс.
+    award_achievement(message.from_user.id, "scoundrel")
+    await message.answer("ну окак")
+
+
+def admin_keyboard(owner_id):
+    labels = [
+        ("give_card", "🃏 Выдать карточку"),
+        ("give_points", "⭐ Выдать очки"),
+        ("give_currency", "🪙 Выдать монеты"),
+        ("reset_cd", "⏱ Сбросить кулдаун"),
+        ("broadcast", "📢 Глобальное объявление"),
+        ("grant_admin", "🛡 Выдать админку"),
+        ("give_rolls", "🎲 Выдать роллы"),
+        ("cooldown", "🌐 Изменить кулдаун всем"),
+        ("weights", "🎯 Изменить шанс карточек"),
+        ("double", "🎁 Шанс двойного выпадения"),
+    ]
+    rows = [[types.InlineKeyboardButton(text=label, callback_data=f"adm:{action}:{owner_id}")]
+            for action, label in labels]
+    return types.InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@dp.message(Command("adminpanel"))
+async def cmd_adminpanel(message: types.Message):
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ У тебя нет доступа к админ-панели.")
+        return
+    await message.answer("🛠 АДМИН-ПАНЕЛЬ 3.5\nВыбери действие:", reply_markup=admin_keyboard(message.from_user.id))
+
+
+@dp.callback_query(F.data.startswith("adm:"))
+async def admin_callback(callback: types.CallbackQuery):
+    parts = callback.data.split(":")
+    try:
+        owner_id = int(parts[-1])
     except (ValueError, IndexError):
-        await callback.answer(
-            "Не удалось открыть карточку. Попробуй ещё раз.",
-            show_alert=True
+        await callback.answer("Некорректная кнопка.", show_alert=True)
+        return
+    if callback.from_user.id != owner_id or not is_admin(owner_id):
+        await callback.answer("Эта админ-панель принадлежит другому пользователю.", show_alert=True)
+        return
+    action = parts[1]
+    prompts = {
+        "give_card": "Отправь: ID_пользователя_или_self ID_карточки [количество]\nПример: 123456 burger_1 2",
+        "give_points": "Отправь: ID_пользователя_или_self количество\nПример: 123456 100",
+        "give_currency": "Отправь: ID_пользователя_или_self количество",
+        "reset_cd": "Отправь ID пользователя или слово self",
+        "broadcast": "Напиши текст глобального объявления. Оно будет отправлено во все известные чаты бота.",
+        "grant_admin": "Отправь Telegram ID пользователя, которому выдать админку.",
+        "give_rolls": "Отправь: ID_пользователя_или_self количество",
+        "cooldown": "Укажи новый общий кулдаун в часах. Например: 5",
+        "weights": "Укажи редкость и новый вес: Обычная 16.67\nРедкая 7.5\nЭпическая 3.5\nЛегендарная 1.5\nСЕКРЕТНАЯ 0.8\nБОЖЕСТВЕННАЯ 0.02",
+        "double": "Укажи шанс двойного выпадения в процентах (например 0.5). Максимум 25."
+    }
+    if action not in prompts:
+        await callback.answer("Неизвестное действие.", show_alert=True)
+        return
+    ADMIN_STATES[owner_id] = action
+    await callback.answer()
+    try:
+        await callback.message.edit_text(
+            f"🛠 Действие: {action}\n\n{prompts[action]}\n\nДля отмены отправь /canceladmin"
         )
+    except Exception:
+        await callback.message.answer(f"{prompts[action]}\n\nДля отмены отправь /canceladmin")
+
+
+@dp.message(Command("canceladmin"))
+async def cancel_admin(message: types.Message):
+    ADMIN_STATES.pop(message.from_user.id, None)
+    await message.answer("Действие админ-панели отменено.")
+
+
+@dp.message(lambda message: message.from_user is not None and message.from_user.id in ADMIN_STATES)
+async def admin_input_handler(message: types.Message):
+    user_id = message.from_user.id if message.from_user else None
+    if not user_id or user_id not in ADMIN_STATES:
+        return
+    if not is_admin(user_id):
+        ADMIN_STATES.pop(user_id, None)
+        return
+    action = ADMIN_STATES.pop(user_id)
+    raw = (message.text or "").strip()
+    try:
+        if action == "broadcast":
+            with db_connect() as conn:
+                chats = [r[0] for r in conn.execute("SELECT chat_id FROM known_chats").fetchall()]
+            sent = 0
+            for chat_id in chats:
+                try:
+                    await bot.send_message(chat_id, "📢 ОБЪЯВЛЕНИЕ ОТ СОЗДАТЕЛЯ\n\n" + raw)
+                    sent += 1
+                    await asyncio.sleep(0.04)
+                except Exception:
+                    pass
+            await message.answer(f"Готово. Отправлено в {sent} чатов из {len(chats)}.")
+        elif action == "give_card":
+            uid, card_id, *rest = raw.split()
+            uid = user_id if uid.lower() == "self" else int(uid)
+            amount = max(1, int(rest[0])) if rest else 1
+            if not any(c["id"] == card_id for c in CARDS):
+                raise ValueError("Не найден ID карточки. Посмотри ID в исходном коде.")
+            for _ in range(amount):
+                add_card(int(uid), card_id)
+            await message.answer(f"Выдано: {card_id} ×{amount} пользователю {uid}.")
+        elif action in {"give_points", "give_currency", "give_rolls"}:
+            uid, amount = raw.split()
+            uid = user_id if uid.lower() == "self" else int(uid)
+            amount = int(amount)
+            if amount < 0:
+                raise ValueError("Количество не может быть отрицательным.")
+            column = {"give_points": "points", "give_currency": "candies", "give_rolls": "free_rolls"}[action]
+            with db_connect() as conn:
+                conn.execute("INSERT OR IGNORE INTO user_stats(user_id) VALUES (?)", (uid,))
+                conn.execute(f"UPDATE user_stats SET {column}={column}+? WHERE user_id=?", (amount, uid))
+            await message.answer(f"Готово: {amount} добавлено пользователю {uid}.")
+        elif action == "reset_cd":
+            uid = user_id if raw.lower() == "self" else int(raw)
+            with db_connect() as conn:
+                conn.execute("DELETE FROM card_cooldowns WHERE user_id=?", (uid,))
+            await message.answer(f"Кулдаун сброшен для {uid}.")
+        elif action == "grant_admin":
+            uid = int(raw)
+            with db_connect() as conn:
+                conn.execute("INSERT OR IGNORE INTO admin_users(user_id) VALUES (?)", (uid,))
+            await message.answer(f"Пользователь {uid} получил админку.")
+        elif action == "cooldown":
+            hours = float(raw)
+            if not 0.1 <= hours <= 720:
+                raise ValueError("Допустимый диапазон: от 0.1 до 720 часов.")
+            with db_connect() as conn:
+                conn.execute("INSERT OR REPLACE INTO bot_settings(setting,value) VALUES ('cooldown',?)", (str(int(hours*3600)),))
+            await message.answer(f"Общий кулдаун установлен: {hours:g} ч.")
+        elif action == "weights":
+            rarity, weight = raw.rsplit(maxsplit=1)
+            weight = float(weight)
+            if weight <= 0 or weight > 10000:
+                raise ValueError("Вес должен быть больше 0 и не больше 10000.")
+            matched = [c for c in CARDS if c["rarity"].lower() == rarity.lower()]
+            if not matched:
+                raise ValueError("Такой редкости нет.")
+            with db_connect() as conn:
+                for card in matched:
+                    conn.execute("INSERT OR REPLACE INTO bot_settings(setting,value) VALUES (?,?)",
+                                 (f"weight:{card['id']}", str(weight)))
+            await message.answer(f"Вес карточек редкости «{rarity}» изменён на {weight:g}.")
+        elif action == "double":
+            percent = float(raw)
+            if not 0 <= percent <= 25:
+                raise ValueError("Укажи значение от 0 до 25%.")
+            with db_connect() as conn:
+                conn.execute("INSERT OR REPLACE INTO bot_settings(setting,value) VALUES ('double_drop',?)",
+                             (str(percent/100),))
+            await message.answer(f"Шанс двойного выпадения теперь {percent:g}%.")
+    except Exception as e:
+        await message.answer(f"❌ Не получилось выполнить действие: {e}\nОткрой /adminpanel и попробуй снова.")
 
 
 # ==========================================
@@ -1323,12 +1534,13 @@ async def cmd_help(message: types.Message):
         "🃏 КАРТОЧКИ\n"
         "/roll — выбить карточку\n"
         "/cards — прогресс коллекции\n"
-        "/inventory — твои карточки\n\n"
+        "/inventory — твои карточки\n"
+        "/achievements — достижения\n\n"
 
         "🏆 ЭКОНОМИКА\n"
         "/top — таблица лидеров\n"
-        "/candies — конфеты и очки\n"
-        "/buyroll — купить попытку за конфеты\n"
+        "/candies — монеты и очки\n"
+        "/buyroll — купить попытку за монеты\n"
         "/promo — активировать промокод\n\n"
 
         "🍔 ДРУГОЕ\n"
@@ -1348,36 +1560,25 @@ async def cmd_help(message: types.Message):
 @dp.message(Command("whatsnew"))
 async def cmd_whatsnew(message: types.Message):
     await message.answer(
-        "🎄 НОВОГОДНЕЕ ОБНОВЛЕНИЕ — ВЕРСИЯ 3.0\n"
+        "🎄 ОБНОВЛЕНИЕ 3.5 — «Я БОЮСЬ МАЛЕНЬКИХ ОБНОВЛЕНИЙ»\n"
         "━━━━━━━━━━━━━━\n\n"
-
         "🆕 ДОБАВЛЕНО:\n"
-        "• 7 новых карточек\n"
-        "• Глобальные объявления о секретках и лимитках\n"
-        "• Шансы выпадения карточек\n"
-        "• Система очков\n"
-        "• Глобальная таблица лидеров /top\n"
-        "• Конфеты за выбивание карточек\n"
-        "• Покупка попытки за 500 конфет\n"
-        "• Промокод NEWYEAR2027 на 3 попытки\n\n"
-
+        "• Система достижений\n"
+        "• 8 карточек «Лимитка 27 года» в обычной редкости ЛИМИТКА\n"
+        "• Шанс двойного выпадения карточек\n"
+        "• Админ-панель /adminpanel\n"
+        "• Промокод NEWYEAR2027 на 5 роллов\n\n"
         "🔧 ИЗМЕНЕНО:\n"
-        "• Кулдаун до 1 января — 4 часа\n"
-        "• После 1 января — 6 часов\n"
-        "• Повышены шансы легендарных, секретных и лимитированных карточек\n"
-        "• Обновлён альбом карточек\n\n"
-
-        "🍬 НАГРАДЫ:\n"
-        "• Обычная — 5 конфет\n"
-        "• Необычная — 10 конфет\n"
-        "• Редкая — 25 конфет\n"
-        "• Эпическая — 50 конфет\n"
-        "• Легендарная — 100 конфет\n"
-        "• Секретная — 250 конфет\n"
-        "• Лимитка — 150 конфет\n\n"
-
+        "• /inventory теперь постраничный\n"
+        "• /cards листает карточки редактированием сообщения\n"
+        "• Лимитки 27 года доступны до 1 января 2027 года\n"
+        "• Кнопки альбома и админ-панели защищены от чужих нажатий\n"
+        "• Ресурс автоматически меняет название в зависимости от сезона\n"
+        "• В рейтинге имена игроков отображаются без активного упоминания\n\n"
+        "🏆 Новая команда: /achievements\n"
+        "🎁 Используй /promo NEWYEAR2027\n\n"
         "━━━━━━━━━━━━━━\n"
-        "Приятной игры и удачи с карточками! 🎄"
+        "Новогоднее веселье продолжается! 🎄"
     )
 
 
@@ -1388,9 +1589,9 @@ async def cmd_whatsnew(message: types.Message):
 async def main():
     logging.basicConfig(level=logging.INFO)
 
-    if "PASTE_YOUR_BOT_TOKEN" in TOKEN:
+    if TOKEN == DEFAULT_TOKEN or ":" not in TOKEN:
         raise RuntimeError(
-            "Вставь токен бота в TOKEN или задай переменную BOT_TOKEN."
+            "Задай переменную окружения BOT_TOKEN с токеном от @BotFather."
         )
 
     init_cards_db()
@@ -1418,7 +1619,7 @@ async def main():
         ),
         types.BotCommand(
             command="candies",
-            description="Конфеты и очки"
+            description="Монеты и очки"
         ),
         types.BotCommand(
             command="buyroll",
@@ -1435,6 +1636,14 @@ async def main():
         types.BotCommand(
             command="whatsnew",
             description="Последние обновления"
+        ),
+        types.BotCommand(
+            command="achievements",
+            description="Достижения"
+        ),
+        types.BotCommand(
+            command="adminpanel",
+            description="Панель администратора"
         )
     ])
 
