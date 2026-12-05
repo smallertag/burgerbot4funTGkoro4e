@@ -111,9 +111,9 @@ REWARDS = {
 # ==========================================
 
 BURGER_IMAGES = [
-    "https://ibb.co/5WhynKDd",
-    "https://ibb.co/prf8pnJn",
-    "https://ibb.co/ZzPwX1Z8"
+    "https://i.ibb.co/Y7BMy096/image.jpg",
+    "https://i.ibb.co/5xryV2B2/2.jpg",
+    "https://i.ibb.co/9HLfg3MT/1.jpg"
 ]
 
 
@@ -193,7 +193,7 @@ CARDS = [
         "rarity": "Обычная",
         "emoji": "🍔",
         "weight": 16.67,
-        "image": "https://ibb.co/S4hvP26j"
+        "image": "https://i.ibb.co/1tD2L30g/burger-1.jpg"
     },
     {
         "id": "burger_2",
@@ -201,7 +201,7 @@ CARDS = [
         "rarity": "Обычная",
         "emoji": "🍔",
         "weight": 16.67,
-        "image": "https://ibb.co/LzxnLzxP"
+        "image": "https://i.ibb.co/jvygcvy5/engin-akyurt-burger-4165636-1920.jpg"
     },
     {
         "id": "burger_3",
@@ -209,7 +209,7 @@ CARDS = [
         "rarity": "Обычная",
         "emoji": "🍔",
         "weight": 16.67,
-        "image": "https://ibb.co/7JxpN3yF"
+        "image": "https://i.ibb.co/C5p9sj0F/wikimediaimages-hamburger-2201744-1920.jpg"
     },
     {
         "id": "burger_13",
@@ -217,7 +217,7 @@ CARDS = [
         "rarity": "Обычная",
         "emoji": "🍔",
         "weight": 16.67,
-        "image": "https://ibb.co/ycDbQp8R"
+        "image": "https://i.ibb.co/cSP7rwNv/fotorech-snack-2635035-1920.jpg"
     },
 
     # НЕОБЫЧНЫЕ
@@ -228,7 +228,7 @@ CARDS = [
         "rarity": "Необычная",
         "emoji": "🍗",
         "weight": 8.33,
-        "image": "https://ibb.co/fP4TwrY"
+        "image": "https://i.ibb.co/3LBPZSy/tehzeebkazmii-burger-10448255-1920.jpg"
     },
     {
         "id": "burger_5",
@@ -236,7 +236,7 @@ CARDS = [
         "rarity": "Необычная",
         "emoji": "🍗",
         "weight": 8.33,
-        "image": "https://ibb.co/ZR0yGXFM"
+        "image": "https://i.ibb.co/mr3QbT2c/pngix-burger-10559506-1920.jpg"
     },
     {
         "id": "burger_6",
@@ -244,7 +244,7 @@ CARDS = [
         "rarity": "Необычная",
         "emoji": "🍗",
         "weight": 8.33,
-        "image": "https://ibb.co/KpgRCjV1"
+        "image": "https://i.ibb.co/5g3tqWs7/lorilorilo-burgers-6716291-1920.jpg"
     },
     {
         "id": "burger_14",
@@ -252,7 +252,7 @@ CARDS = [
         "rarity": "Необычная",
         "emoji": "🍗",
         "weight": 8.33,
-        "image": "https://ibb.co/HfzfYmQh"
+        "image": "https://i.ibb.co/C373vxFP/sstoyanov-burger-4953465-1920.jpg"
     },
 
     # РЕДКИЕ
@@ -263,7 +263,7 @@ CARDS = [
         "rarity": "Редкая",
         "emoji": "🍔",
         "weight": 7.5,
-        "image": "https://ibb.co/CpJ84CCY"
+        "image": "https://i.ibb.co/mrvTdZZ2/burger-3.jpg"
     },
     {
         "id": "burger_8",
@@ -271,7 +271,7 @@ CARDS = [
         "rarity": "Редкая",
         "emoji": "💎",
         "weight": 7.5,
-        "image": "https://ibb.co/9k1W0n3r"
+        "image": "https://i.ibb.co/v6TkW1vj/camilatpb-burger-9642130-1920.jpg"
     },
     {
         "id": "burger_15",
@@ -279,7 +279,7 @@ CARDS = [
         "rarity": "Редкая",
         "emoji": "💎",
         "weight": 7.5,
-        "image": "https://ibb.co/fVsRd7hp"
+        "image": "https://i.ibb.co/nqF2MSHc/jrmartins-hamburger-5630646-1920.jpg"
     },
 
     # ЭПИЧЕСКИЕ
@@ -290,7 +290,7 @@ CARDS = [
         "rarity": "Эпическая",
         "emoji": "✨",
         "weight": 3.5,
-        "image": "https://ibb.co/4ZsMzZ39"
+        "image": "https://i.ibb.co/jvVGmvsB/burger-4.jpg"
     },
     {
         "id": "burger_10",
@@ -298,7 +298,7 @@ CARDS = [
         "rarity": "Эпическая",
         "emoji": "✨",
         "weight": 3.5,
-        "image": "https://ibb.co/Vp5y4XPd"
+        "image": "https://i.ibb.co/dJx9YnzS/f0fa56df-0cf8-4d2f-a2f1-4b749674cedd.png"
     },
     {
         "id": "burger_16",
@@ -306,7 +306,7 @@ CARDS = [
         "rarity": "Эпическая",
         "emoji": "✨",
         "weight": 3.5,
-        "image": "https://ibb.co/XrGd450k"
+        "image": "https://i.ibb.co/RkJMS6r4/34d5c593-d769-4d3e-9c8e-dff59e73a751.png"
     },
 
     # ЛЕГЕНДАРНЫЕ
@@ -317,7 +317,7 @@ CARDS = [
         "rarity": "Легендарная",
         "emoji": "🔥",
         "weight": 1.5,
-        "image": "https://ibb.co/hJ5q0Wt4"
+        "image": "https://i.ibb.co/wF3HCP2k/burger-5.jpg"
     },
     {
         "id": "burger_12",
@@ -325,7 +325,7 @@ CARDS = [
         "rarity": "Легендарная",
         "emoji": "🔥",
         "weight": 1.5,
-        "image": "https://ibb.co/Q7kkSr15"
+        "image": "https://i.ibb.co/vChhyZKt/b092e5b2-9d0e-494e-84cb-1ac367b636c9.png"
     },
     {
         "id": "burger_17",
@@ -333,7 +333,7 @@ CARDS = [
         "rarity": "Легендарная",
         "emoji": "🔥",
         "weight": 1.5,
-        "image": "https://ibb.co/TMzH92Rk"
+        "image": "https://i.ibb.co/3mt0gdW7/d93a6a5f-59f1-4948-a166-09f8d9908f4d.png"
     },
 
     # СЕКРЕТНЫЕ
@@ -344,7 +344,7 @@ CARDS = [
         "rarity": "СЕКРЕТНАЯ",
         "emoji": "👑",
         "weight": 0.8,
-        "image": "https://ibb.co/MxRSwXgT"
+        "image": "https://i.ibb.co/cSN3fmy5/photo-2026-11-29-19-33-5.jpg"
     },
     {
         "id": "secret_2",
@@ -352,7 +352,7 @@ CARDS = [
         "rarity": "СЕКРЕТНАЯ",
         "emoji": "👑",
         "weight": 0.8,
-        "image": "https://ibb.co/MyLByRKJ"
+        "image": "https://i.ibb.co/FktHkBcd/photo-2026-11-29-19-32-42.jpg"
     },
     {
         "id": "secret_3",
@@ -360,7 +360,7 @@ CARDS = [
         "rarity": "СЕКРЕТНАЯ",
         "emoji": "👑",
         "weight": 0.8,
-        "image": "https://ibb.co/m5VNqV74"
+        "image": "https://i.ibb.co/N2dTjdzK/photo-2026-12-03-20-52-23.jpg"
     },
 
     # БОЖЕСТВЕННАЯ — отдельная редкость с одной карточкой (один слот)
@@ -370,7 +370,7 @@ CARDS = [
         "rarity": "БОЖЕСТВЕННАЯ",
         "emoji": "🌌",
         "weight": 0.02,
-        "image": "https://ibb.co/1fs1g5YP"
+        "image": "https://i.ibb.co/sv5nfGpN/photo-2026-12-05-12-16-01.jpg"
     },
 
     # ЛИМИТКИ 27 ГОДА — это НЕ отдельная редкость.
@@ -382,7 +382,7 @@ CARDS = [
         "rarity": "ЛИМИТКА",
         "emoji": "🎄",
         "weight": 1.5,
-        "image": "https://ibb.co/Ndg9rgyq",
+        "image": "https://i.ibb.co/sdpKCpV4/photo-2026-12-03-20-56-15.jpg",
         "limited": True
     },
     {
@@ -391,7 +391,7 @@ CARDS = [
         "rarity": "ЛИМИТКА",
         "emoji": "🎄",
         "weight": 1.5,
-        "image": "https://ibb.co/vCc9YnmK",
+        "image": "https://i.ibb.co/rRCzk1tB/photo-2026-12-05-12-42-54.jpg",
         "limited": True
     },
     # Добавь ссылки на изображения вместо пустых строк, когда подготовишь картинки.
@@ -401,7 +401,7 @@ CARDS = [
         "rarity": "ЛИМИТКА",
         "emoji": "🍭",
         "weight": 16.67,
-        "image": "",
+        "image": "https://i.ibb.co/r2qCny7q/8345135a-7510-4ca4-8b22-f151e0070b7d.png",
         "limited": True
     },
     {
@@ -446,7 +446,7 @@ CARDS = [
         "rarity": "ЛИМИТКА",
         "emoji": "🍭",
         "weight": 1.5,
-        "image": "https://ibb.co/tfXwtBD",
+        "image": "https://i.ibb.co/4ydwGWp/photo-2026-12-05-03-33-23.jpg",
         "limited": True
     }
 ]
