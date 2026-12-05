@@ -405,7 +405,7 @@ CARDS = [
         "rarity": "БОЖЕСТВЕННАЯ",
         "emoji": "🌌",
         "weight": 0.02,
-        "image": "https://i.ibb.co/dsgW5KFM/photo-2026-12-05-19-08-43.jpg"
+        "image": "https://i.ibb.co/6cPb3z7F/photo-2026-12-05-19-12-21.jpg"
     },
 
     # ЛИМИТКИ 27 ГОДА — это НЕ отдельная редкость.
