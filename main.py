@@ -401,11 +401,11 @@ CARDS = [
     },
     {
         "id": "divine_burger_2",
-        "name": "Божественный новогодний бургер",
+        "name": "Кирилл и Каспер",
         "rarity": "БОЖЕСТВЕННАЯ",
         "emoji": "🌌",
         "weight": 0.02,
-        "image": "https://i.ibb.co/4ydwGWp/photo-2026-12-05-03-33-23.jpg"
+        "image": "https://i.ibb.co/dsgW5KFM/photo-2026-12-05-19-08-43.jpg"
     },
 
     # ЛИМИТКИ 27 ГОДА — это НЕ отдельная редкость.
