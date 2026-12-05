@@ -652,6 +652,19 @@ def init_cards_db():
             conn.execute("INSERT OR IGNORE INTO admin_users(user_id) VALUES (?)", (admin_id,))
         conn.execute("INSERT OR IGNORE INTO bot_settings(setting, value) VALUES ('cooldown', 'auto')")
         conn.execute("INSERT OR IGNORE INTO bot_settings(setting, value) VALUES ('double_drop', '0.005')")
+        # Один раз сбрасываем старые задания после переработки экономики 4.0
+        task_version_row = conn.execute(
+            "SELECT value FROM bot_settings WHERE setting='task_version'"
+        ).fetchone()
+        try:
+            task_version = int(task_version_row[0]) if task_version_row else 0
+        except (TypeError, ValueError):
+            task_version = 0
+        if task_version < 2:
+            conn.execute("DELETE FROM user_tasks")
+            conn.execute(
+                "INSERT OR REPLACE INTO bot_settings(setting, value) VALUES ('task_version', '2')"
+            )
 
 
 def register_user(user):
@@ -960,30 +973,31 @@ def render_boosts(user_id):
 TASK_TEMPLATES = {
     "easy": [
         {"id": "easy_rolls_3", "title": "Сделай 3 ролла", "metric": "rolls", "target": 3},
+        {"id": "easy_rolls_5", "title": "Сделай 5 роллов", "metric": "rolls", "target": 5},
         {"id": "easy_cards_3", "title": "Выбей 3 карточки", "metric": "cards", "target": 3},
-        {"id": "easy_buy_1", "title": "Купи 1 ролл за леденцы", "metric": "bought_rolls", "target": 1},
-        {"id": "easy_spend_500", "title": "Потрать 500 леденцов", "metric": "candies_spent", "target": 500},
+        {"id": "easy_cards_5", "title": "Выбей 5 карточек", "metric": "cards", "target": 5},
+        {"id": "easy_rare_1", "title": "Выбей карточку редкости Редкая или выше", "metric": "rare_cards", "target": 1},
     ],
     "hard": [
-        {"id": "hard_rolls_8", "title": "Сделай 8 роллов", "metric": "rolls", "target": 8},
-        {"id": "hard_cards_7", "title": "Выбей 7 карточек", "metric": "cards", "target": 7},
+        {"id": "hard_rolls_6", "title": "Сделай 6 роллов", "metric": "rolls", "target": 6},
+        {"id": "hard_cards_5", "title": "Выбей 5 карточек", "metric": "cards", "target": 5},
         {"id": "hard_rare_2", "title": "Выбей 2 карточки редкости Редкая или выше", "metric": "rare_cards", "target": 2},
-        {"id": "hard_spend_1500", "title": "Потрать 1500 леденцов", "metric": "candies_spent", "target": 1500},
-        {"id": "hard_buy_2", "title": "Купи 2 ролла за леденцы", "metric": "bought_rolls", "target": 2},
+        {"id": "hard_rare_3", "title": "Выбей 3 карточки редкости Редкая или выше", "metric": "rare_cards", "target": 3},
+        {"id": "hard_epic_1", "title": "Выбей карточку редкости Эпическая или выше", "metric": "epic_cards", "target": 1},
     ],
     "very_hard": [
-        {"id": "very_rolls_15", "title": "Сделай 15 роллов", "metric": "rolls", "target": 15},
-        {"id": "very_cards_12", "title": "Выбей 12 карточек", "metric": "cards", "target": 12},
+        {"id": "very_rare_4", "title": "Выбей 4 карточки редкости Редкая или выше", "metric": "rare_cards", "target": 4},
         {"id": "very_rare_5", "title": "Выбей 5 карточек редкости Редкая или выше", "metric": "rare_cards", "target": 5},
-        {"id": "very_epic_1", "title": "Выбей карточку редкости Эпическая или выше", "metric": "epic_cards", "target": 1},
-        {"id": "very_spend_3000", "title": "Потрать 3000 леденцов", "metric": "candies_spent", "target": 3000},
+        {"id": "very_epic_2", "title": "Выбей 2 карточки редкости Эпическая или выше", "metric": "epic_cards", "target": 2},
+        {"id": "very_epic_3", "title": "Выбей 3 карточки редкости Эпическая или выше", "metric": "epic_cards", "target": 3},
+        {"id": "very_limited_1", "title": "Выбей лимитированную карточку", "metric": "limited_cards", "target": 1},
     ],
     "weekly": [
         {"id": "weekly_rolls_30", "title": "Сделай 30 роллов за неделю", "metric": "rolls", "target": 30},
         {"id": "weekly_cards_20", "title": "Выбей 20 карточек за неделю", "metric": "cards", "target": 20},
         {"id": "weekly_rare_10", "title": "Выбей 10 карточек редкости Редкая или выше за неделю", "metric": "rare_cards", "target": 10},
-        {"id": "weekly_spend_5000", "title": "Потрать 5000 леденцов за неделю", "metric": "candies_spent", "target": 5000},
-        {"id": "weekly_buy_5", "title": "Купи 5 роллов за неделю", "metric": "bought_rolls", "target": 5},
+        {"id": "weekly_epic_5", "title": "Выбей 5 карточек редкости Эпическая или выше за неделю", "metric": "epic_cards", "target": 5},
+        {"id": "weekly_limited_3", "title": "Выбей 3 лимитированные карточки за неделю", "metric": "limited_cards", "target": 3},
     ],
 }
 TASK_REWARDS = {
@@ -1436,6 +1450,8 @@ async def deliver_card(message, user, card, duplicate_note="", count_spin=True, 
         update_task_progress(user_id, "rare_cards", 1)
     if card["rarity"] in EPIC_OR_HIGHER:
         update_task_progress(user_id, "epic_cards", 1)
+    if card.get("limited"):
+        update_task_progress(user_id, "limited_cards", 1)
     new_achievements = update_roll_progress(user_id, card, count_spin=count_spin)
     if extra_achievements:
         new_achievements.extend(extra_achievements)
@@ -1498,8 +1514,6 @@ async def perform_roll(message, free_roll=False, bought_roll=False):
         if spent >= 2000:
             if award_achievement(user_id, "spender"):
                 extra_achievements.append("spender")
-        update_task_progress(user_id, "bought_rolls", 1)
-        update_task_progress(user_id, "candies_spent", CANDY_ROLL_PRICE)
     else:
         set_last_roll(user_id, now)
 
