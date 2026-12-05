@@ -869,10 +869,11 @@ def get_effective_weight(card):
 
 def award_achievement(user_id, achievement_id):
     with db_connect() as conn:
-        conn.execute(
+        cur = conn.execute(
             "INSERT OR IGNORE INTO achievements(user_id, achievement_id, earned_at) VALUES (?, ?, ?)",
             (user_id, achievement_id, int(datetime.now(timezone.utc).timestamp()))
         )
+        return cur.rowcount > 0
 
 
 ACHIEVEMENTS = [
@@ -888,7 +889,40 @@ ACHIEVEMENTS = [
 ]
 
 
+def achievement_info(achievement_id):
+    for aid, title, description, counts in ACHIEVEMENTS:
+        if aid == achievement_id:
+            return title, description, counts
+    return None
+
+
+async def notify_new_achievements(message, achievement_ids):
+    unique_ids = list(dict.fromkeys(achievement_ids or []))
+    if not unique_ids:
+        return
+    currency_amount = currency_name_for_amount()
+    lines = []
+    for achievement_id in unique_ids:
+        info = achievement_info(achievement_id)
+        if not info:
+            continue
+        title, description, counts = info
+        description = description.replace("{currency_amount}", currency_amount)
+        suffix = "" if counts else " · сезонное"
+        lines.append(f"• {title}{suffix}\n  {description}")
+    if not lines:
+        return
+    header = "🏆 НОВАЯ АЧИВКА!" if len(lines) == 1 else "🏆 НОВЫЕ АЧИВКИ!"
+    await message.answer(
+        f"{header}\n"
+        "━━━━━━━━━━━━━━\n\n"
+        + "\n\n".join(lines)
+        + "\n\nПосмотреть все: /achievements"
+    )
+
+
 def check_collection_achievements(user_id):
+    new_achievements = []
     inv = get_inventory(user_id)
     # Божественная карточка не входит в обычный ростер — она для отдельной ачивки.
     normal_cards = [
@@ -896,13 +930,17 @@ def check_collection_achievements(user_id):
         if not c.get("limited") and c["rarity"] != "БОЖЕСТВЕННАЯ"
     ]
     if normal_cards and all(inv.get(c["id"], 0) > 0 for c in normal_cards):
-        award_achievement(user_id, "full_roster")
+        if award_achievement(user_id, "full_roster"):
+            new_achievements.append("full_roster")
     limited = [c for c in CARDS if c.get("limited")]
     if limited and all(inv.get(c["id"], 0) > 0 for c in limited):
-        award_achievement(user_id, "all_limited")
+        if award_achievement(user_id, "all_limited"):
+            new_achievements.append("all_limited")
+    return new_achievements
 
 
 def update_roll_progress(user_id, card, count_spin=True):
+    new_achievements = []
     with db_connect() as conn:
         conn.execute("INSERT OR IGNORE INTO user_progress(user_id) VALUES (?)", (user_id,))
         row = conn.execute("""SELECT total_rolls, common_streak, high_streak, rolls_since_secret
@@ -918,26 +956,35 @@ def update_roll_progress(user_id, card, count_spin=True):
                         high_streak=?, rolls_since_secret=? WHERE user_id=?""",
                      (total, common_streak, high_streak, since_secret, user_id))
     if card["rarity"] == "БОЖЕСТВЕННАЯ":
-        award_achievement(user_id, "rumor")
+        if award_achievement(user_id, "rumor"):
+            new_achievements.append("rumor")
     if common_streak >= 3:
-        award_achievement(user_id, "better_luck")
+        if award_achievement(user_id, "better_luck"):
+            new_achievements.append("better_luck")
     if high_streak >= 3:
-        award_achievement(user_id, "triple")
+        if award_achievement(user_id, "triple"):
+            new_achievements.append("triple")
     if card.get("limited"):
-        award_achievement(user_id, "luck_draw")
+        if award_achievement(user_id, "luck_draw"):
+            new_achievements.append("luck_draw")
         if card["id"].startswith("ny27_") or card["id"] in {"new_year_2027", "limited_2"}:
-            award_achievement(user_id, "happy_new_year")
+            if award_achievement(user_id, "happy_new_year"):
+                new_achievements.append("happy_new_year")
     if card["rarity"] == "СЕКРЕТНАЯ" and total >= 10:
-        award_achievement(user_id, "at_what_cost")
-    check_collection_achievements(user_id)
+        if award_achievement(user_id, "at_what_cost"):
+            new_achievements.append("at_what_cost")
+    new_achievements.extend(check_collection_achievements(user_id))
+    return list(dict.fromkeys(new_achievements))
 
 
-async def deliver_card(message, user, card, duplicate_note="", count_spin=True):
+async def deliver_card(message, user, card, duplicate_note="", count_spin=True, extra_achievements=None):
     user_id = user.id
     previous_amount = get_card_count(user_id, card["id"])
     add_card(user_id, card["id"])
     add_rewards(user_id, card["rarity"])
-    update_roll_progress(user_id, card, count_spin=count_spin)
+    new_achievements = update_roll_progress(user_id, card, count_spin=count_spin)
+    if extra_achievements:
+        new_achievements.extend(extra_achievements)
     stats = get_user_stats(user_id)
     reward = REWARDS.get(card["rarity"], {"points": 100, "candies": 500})
     odds = get_card_odds(card)
@@ -964,6 +1011,10 @@ async def deliver_card(message, user, card, duplicate_note="", count_spin=True):
             await message.answer(caption)
     else:
         await message.answer(caption + "\n\n🖼 Изображение карточки скоро появится.")
+    try:
+        await notify_new_achievements(message, new_achievements)
+    except Exception as e:
+        logging.warning(f"Не удалось отправить уведомление о достижениях: {e}")
     await broadcast_rare_card(user, card)
 
 
@@ -972,6 +1023,7 @@ async def perform_roll(message, free_roll=False, bought_roll=False):
     user_id = user.id
     now = int(datetime.now(timezone.utc).timestamp())
     stats = get_user_stats(user_id)
+    extra_achievements = []
 
     if free_roll:
         with db_connect() as conn:
@@ -990,12 +1042,13 @@ async def perform_roll(message, free_roll=False, bought_roll=False):
         with db_connect() as conn:
             spent = conn.execute("SELECT candies_spent FROM user_progress WHERE user_id=?", (user_id,)).fetchone()[0]
         if spent >= 2000:
-            award_achievement(user_id, "spender")
+            if award_achievement(user_id, "spender"):
+                extra_achievements.append("spender")
     else:
         set_last_roll(user_id, now)
 
     card = get_random_card()
-    await deliver_card(message, user, card)
+    await deliver_card(message, user, card, extra_achievements=extra_achievements)
 
     # Очень редкий шанс получить вторую карточку в том же ролле.
     chance = DOUBLE_DROP_CHANCE
