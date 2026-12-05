@@ -132,8 +132,7 @@ async def cmd_start(message: types.Message):
         f"/buyroll — купить попытку за {currency}\n"
         "/promo — активировать промокод\n"
         "/help — список команд\n"
-        "/whatsnew — последние обновления\n"
-        "/adminpanel — панель администратора"
+        "/whatsnew — последние обновления"
     )
 
 
@@ -1707,10 +1706,6 @@ async def main():
         types.BotCommand(
             command="achievements",
             description="Достижения"
-        ),
-        types.BotCommand(
-            command="adminpanel",
-            description="Панель администратора"
         )
     ])
 
