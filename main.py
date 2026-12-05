@@ -1449,9 +1449,17 @@ async def album_callback(callback: types.CallbackQuery):
 # ==========================================
 
 ADMIN_STATES = {}
+ADMIN_PANEL_ACTIONS = {"broadcast", "give_card", "give_rolls", "give_currency"}
+ADMIN_PANEL_INPUT_ACTIONS = {"broadcast", "give_card_target", "give_rolls", "give_currency"}
+
+
+def is_owner(user_id):
+    return user_id in ADMIN_IDS
 
 
 def is_admin(user_id):
+    if is_owner(user_id):
+        return True
     with db_connect() as conn:
         return conn.execute("SELECT 1 FROM admin_users WHERE user_id=?", (user_id,)).fetchone() is not None
 
@@ -1535,26 +1543,123 @@ def admin_card_catalog(action, uid, page, owner_id):
     return header + "Выбери карточку (один клик — 1 шт.):", types.InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def admin_keyboard(owner_id):
-    labels = [
-        ("give_card", "🃏 Выдать карточку"),
-        ("take_card", "🗑 Забрать карточку"),
-        ("give_points", "⭐ Выдать очки"),
-        ("take_points", "➖ Забрать очки"),
-        ("give_currency", f"{currency_emoji()} Выдать {currency_name()}"),
-        ("take_currency", f"➖ Забрать {currency_name()}"),
-        ("give_rolls", "🎲 Выдать роллы"),
-        ("take_rolls", "➖ Забрать роллы"),
-        ("reset_cd", "⏱ Сбросить кулдаун"),
-        ("broadcast", "📢 Глобальное объявление"),
-        ("grant_admin", "🛡 Выдать админку"),
-        ("cooldown", "🌐 Изменить кулдаун всем"),
-        ("weights", "🎯 Изменить шанс карточек"),
-        ("double", "🎁 Шанс двойного выпадения"),
+ADMIN_ACHIEVEMENT_PAGE_SIZE = 8
+
+
+def admin_achievement_catalog(action, uid, page, owner_id):
+    if action == "take":
+        with db_connect() as conn:
+            earned = {row[0] for row in conn.execute(
+                "SELECT achievement_id FROM achievements WHERE user_id=?",
+                (uid,)
+            )}
+    else:
+        earned = set()
+    achievements = [
+        achievement for achievement in ACHIEVEMENTS
+        if action == "give" or achievement[0] in earned
     ]
-    rows = [[types.InlineKeyboardButton(text=label, callback_data=f"adm:{action}:{owner_id}")]
-            for action, label in labels]
-    return types.InlineKeyboardMarkup(inline_keyboard=rows)
+    title = "🏆 Выдать ачивку" if action == "give" else "🚫 Забрать ачивку"
+    header = f"{title}\n━━━━━━━━━━━━━━\n👤 Пользователь: {uid}\n\n"
+    cancel = [types.InlineKeyboardButton(
+        text="❌ Отмена",
+        callback_data=f"admach:cancel:{owner_id}"
+    )]
+    if not achievements:
+        return (
+            header + "У пользователя нет ачивок.",
+            types.InlineKeyboardMarkup(inline_keyboard=[cancel])
+        )
+    total_pages = max(
+        1,
+        (len(achievements) + ADMIN_ACHIEVEMENT_PAGE_SIZE - 1) // ADMIN_ACHIEVEMENT_PAGE_SIZE
+    )
+    page = max(0, min(page, total_pages - 1))
+    rows = []
+    for aid, title_text, description, counts in achievements[
+        page * ADMIN_ACHIEVEMENT_PAGE_SIZE:(page + 1) * ADMIN_ACHIEVEMENT_PAGE_SIZE
+    ]:
+        label = title_text if counts else title_text + " · сезонное"
+        rows.append([types.InlineKeyboardButton(
+            text=label[:60],
+            callback_data=f"admach:item:{action}:{aid}:{uid}:{page}:{owner_id}"
+        )])
+    nav = []
+    if page > 0:
+        nav.append(types.InlineKeyboardButton(
+            text="⬅️",
+            callback_data=f"admach:page:{action}:{uid}:{page - 1}:{owner_id}"
+        ))
+    nav.append(types.InlineKeyboardButton(
+        text=f"{page + 1}/{total_pages}",
+        callback_data="admach:noop"
+    ))
+    if page < total_pages - 1:
+        nav.append(types.InlineKeyboardButton(
+            text="➡️",
+            callback_data=f"admach:page:{action}:{uid}:{page + 1}:{owner_id}"
+        ))
+    rows.append(nav)
+    rows.append(cancel)
+    return header + "Выбери ачивку (один клик — 1 шт.):", types.InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def admin_keyboard(owner_id, full=False):
+    if full:
+        rows = [
+            [
+                ("give_card", "🃏 + Карточка"),
+                ("take_card", "🗑 − Карточка"),
+            ],
+            [
+                ("give_points", "⭐ + Очки"),
+                ("take_points", "➖ − Очки"),
+            ],
+            [
+                ("give_currency", f"{currency_emoji()} + Валюта"),
+                ("take_currency", "➖ − Валюта"),
+            ],
+            [
+                ("give_rolls", "🎲 + Роллы"),
+                ("take_rolls", "➖ − Роллы"),
+            ],
+            [
+                ("give_achievement", "🏆 + Ачивка"),
+                ("take_achievement", "🚫 − Ачивка"),
+            ],
+            [
+                ("grant_admin", "🛡 + Админка"),
+                ("revoke_admin", "❌ − Админка"),
+            ],
+            [("broadcast", "📢 Объявление")],
+            [
+                ("reset_cd", "⏱ Сброс КД"),
+                ("cooldown", "🌐 КД всем"),
+            ],
+            [
+                ("weights", "🎯 Шансы"),
+                ("double", "🎁 Двойной дроп"),
+            ],
+        ]
+    else:
+        rows = [
+            [
+                ("give_card", "🃏 + Карточка"),
+                ("give_rolls", "🎲 + Роллы"),
+            ],
+            [
+                ("give_currency", f"{currency_emoji()} + Валюта"),
+                ("broadcast", "📢 Объявление"),
+            ],
+        ]
+    keyboard = [
+        [types.InlineKeyboardButton(
+            text=label,
+            callback_data=f"adm:{action}:{owner_id}"
+        ) for action, label in row]
+        for row in rows
+    ]
+    return types.InlineKeyboardMarkup(inline_keyboard=keyboard)
 
 
 @dp.message(Command("adminpanel"))
@@ -1562,7 +1667,21 @@ async def cmd_adminpanel(message: types.Message):
     if not is_admin(message.from_user.id):
         await message.answer("⛔ У тебя нет доступа к админ-панели.")
         return
-    await message.answer("🛠 АДМИН-ПАНЕЛЬ 3.5\nВыбери действие:", reply_markup=admin_keyboard(message.from_user.id))
+    if is_owner(message.from_user.id):
+        title = (
+            "🛠 АДМИН-ПАНЕЛЬ СОЗДАТЕЛЯ\n"
+            f"👑 ID создателя: {message.from_user.id}\n\n"
+            "Выбери действие:"
+        )
+        keyboard = admin_keyboard(message.from_user.id, full=True)
+    else:
+        title = (
+            "🛠 АДМИН-ПАНЕЛЬ АДМИНА\n"
+            f"👤 ID админа: {message.from_user.id}\n\n"
+            "Выбери действие:"
+        )
+        keyboard = admin_keyboard(message.from_user.id, full=False)
+    await message.answer(title, reply_markup=keyboard)
 
 
 @dp.callback_query(F.data.startswith("adm:"))
@@ -1577,6 +1696,9 @@ async def admin_callback(callback: types.CallbackQuery):
         await callback.answer("Эта админ-панель принадлежит другому пользователю.", show_alert=True)
         return
     action = parts[1]
+    if not is_owner(owner_id) and action not in ADMIN_PANEL_ACTIONS:
+        await callback.answer("⛔ Это действие доступно только создателю.", show_alert=True)
+        return
     if action in {"give_card", "take_card"}:
         mode = "give" if action == "give_card" else "take"
         ADMIN_STATES[owner_id] = f"{action}_target"
@@ -1585,6 +1707,19 @@ async def admin_callback(callback: types.CallbackQuery):
             prompt = "🃏 Выдача карточки\n\nОтправь ID пользователя или self.\n\nДля отмены /canceladmin"
         else:
             prompt = "🗑 Списание карточки\n\nОтправь ID пользователя или self.\n\nДля отмены /canceladmin"
+        try:
+            await callback.message.edit_text(prompt)
+        except Exception:
+            await callback.message.answer(prompt)
+        return
+    if action in {"give_achievement", "take_achievement"}:
+        mode = "give" if action == "give_achievement" else "take"
+        ADMIN_STATES[owner_id] = f"{action}_target"
+        await callback.answer()
+        if mode == "give":
+            prompt = "🏆 Выдача ачивки\n\nОтправь ID пользователя или self.\n\nДля отмены /canceladmin"
+        else:
+            prompt = "🚫 Списание ачивки\n\nОтправь ID пользователя или self.\n\nДля отмены /canceladmin"
         try:
             await callback.message.edit_text(prompt)
         except Exception:
@@ -1600,6 +1735,7 @@ async def admin_callback(callback: types.CallbackQuery):
         "reset_cd": "Отправь ID пользователя или слово self",
         "broadcast": "Напиши текст глобального объявления. Оно будет отправлено во все известные чаты бота.",
         "grant_admin": "Отправь Telegram ID пользователя, которому выдать админку.",
+        "revoke_admin": "Отправь Telegram ID пользователя, у которого забрать админку.",
         "cooldown": "Укажи новый общий кулдаун в часах. Например: 5",
         "weights": "Укажи редкость и новый вес: Обычная 16.67\nРедкая 7.5\nЭпическая 3.5\nЛегендарная 1.5\nСЕКРЕТНАЯ 0.8\nБОЖЕСТВЕННАЯ 0.02",
         "double": "Укажи шанс двойного выпадения в процентах (например 0.5). Максимум 25."
@@ -1646,6 +1782,9 @@ async def admin_card_callback(callback: types.CallbackQuery):
             await callback.answer("Некорректная кнопка.", show_alert=True)
             return
         action, uid, page = parts[2], int(parts[3]), int(parts[4])
+        if action == "take" and not is_owner(owner_id):
+            await callback.answer("⛔ Это действие доступно только создателю.", show_alert=True)
+            return
         text, keyboard = admin_card_catalog(action, uid, page, owner_id)
         try:
             await callback.message.edit_text(text, reply_markup=keyboard)
@@ -1659,6 +1798,9 @@ async def admin_card_callback(callback: types.CallbackQuery):
             return
         action, card_id = parts[2], parts[3]
         uid, page = int(parts[4]), int(parts[5])
+        if action == "take" and not is_owner(owner_id):
+            await callback.answer("⛔ Это действие доступно только создателю.", show_alert=True)
+            return
         card = next((c for c in CARDS if c["id"] == card_id), None)
         if card is None:
             await callback.answer("Карточка не найдена.", show_alert=True)
@@ -1700,6 +1842,83 @@ async def admin_card_callback(callback: types.CallbackQuery):
     await callback.answer()
 
 
+@dp.callback_query(F.data.startswith("admach:"))
+async def admin_achievement_callback(callback: types.CallbackQuery):
+    parts = callback.data.split(":")
+    if len(parts) < 2:
+        await callback.answer()
+        return
+    if parts[1] == "noop":
+        await callback.answer()
+        return
+    try:
+        owner_id = int(parts[-1])
+    except (ValueError, IndexError):
+        await callback.answer("Некорректная кнопка.", show_alert=True)
+        return
+    if callback.from_user.id != owner_id or not is_admin(owner_id):
+        await callback.answer("Эта админ-панель принадлежит другому пользователю.", show_alert=True)
+        return
+    if not is_owner(owner_id):
+        await callback.answer("⛔ Это действие доступно только создателю.", show_alert=True)
+        return
+    if parts[1] == "cancel":
+        try:
+            await callback.message.edit_text("Действие отменено.")
+        except Exception:
+            pass
+        await callback.answer()
+        return
+    if parts[1] == "page":
+        if len(parts) != 6:
+            await callback.answer("Некорректная кнопка.", show_alert=True)
+            return
+        action, uid, page = parts[2], int(parts[3]), int(parts[4])
+        text, keyboard = admin_achievement_catalog(action, uid, page, owner_id)
+        try:
+            await callback.message.edit_text(text, reply_markup=keyboard)
+        except Exception:
+            pass
+        await callback.answer()
+        return
+    if parts[1] == "item":
+        if len(parts) != 7:
+            await callback.answer("Некорректная кнопка.", show_alert=True)
+            return
+        action, achievement_id = parts[2], parts[3]
+        uid, page = int(parts[4]), int(parts[5])
+        info = achievement_info(achievement_id)
+        if info is None:
+            await callback.answer("Ачивка не найдена.", show_alert=True)
+            return
+        title = info[0]
+        if action == "give":
+            if award_achievement(uid, achievement_id):
+                await callback.answer(f"Выдано: {title}")
+            else:
+                await callback.answer(f"Уже есть: {title}", show_alert=True)
+            return
+        if action == "take":
+            with db_connect() as conn:
+                cur = conn.execute(
+                    "DELETE FROM achievements WHERE user_id=? AND achievement_id=?",
+                    (uid, achievement_id)
+                )
+            if cur.rowcount:
+                await callback.answer(f"Забрано: {title}")
+            else:
+                await callback.answer("У пользователя нет этой ачивки.", show_alert=True)
+            text, keyboard = admin_achievement_catalog("take", uid, page, owner_id)
+            try:
+                await callback.message.edit_text(text, reply_markup=keyboard)
+            except Exception:
+                pass
+            return
+        await callback.answer("Неизвестное действие.", show_alert=True)
+        return
+    await callback.answer()
+
+
 @dp.message(Command("canceladmin"))
 async def cancel_admin(message: types.Message):
     ADMIN_STATES.pop(message.from_user.id, None)
@@ -1716,6 +1935,9 @@ async def admin_input_handler(message: types.Message):
         return
     action = ADMIN_STATES.pop(user_id)
     raw = (message.text or "").strip()
+    if not is_owner(user_id) and action not in ADMIN_PANEL_INPUT_ACTIONS:
+        await message.answer("⛔ Это действие доступно только создателю.")
+        return
     try:
         if action in {"give_card_target", "take_card_target"}:
             uid = user_id if raw.lower() == "self" else int(raw)
@@ -1723,13 +1945,24 @@ async def admin_input_handler(message: types.Message):
             text, keyboard = admin_card_catalog(mode, uid, 0, user_id)
             await message.answer(text, reply_markup=keyboard)
             return
+        if action in {"give_achievement_target", "take_achievement_target"}:
+            uid = user_id if raw.lower() == "self" else int(raw)
+            mode = "give" if action == "give_achievement_target" else "take"
+            text, keyboard = admin_achievement_catalog(mode, uid, 0, user_id)
+            await message.answer(text, reply_markup=keyboard)
+            return
         if action == "broadcast":
             with db_connect() as conn:
                 chats = [r[0] for r in conn.execute("SELECT chat_id FROM known_chats").fetchall()]
+            header = (
+                "📢 ОБЪЯВЛЕНИЕ ОТ СОЗДАТЕЛЯ"
+                if is_owner(user_id)
+                else "📢 ОБЪЯВЛЕНИЕ ОТ АДМИНА"
+            )
             sent = 0
             for chat_id in chats:
                 try:
-                    await bot.send_message(chat_id, "📢 ОБЪЯВЛЕНИЕ ОТ СОЗДАТЕЛЯ\n\n" + raw)
+                    await bot.send_message(chat_id, header + "\n\n" + raw)
                     sent += 1
                     await asyncio.sleep(0.04)
                 except Exception:
@@ -1777,8 +2010,21 @@ async def admin_input_handler(message: types.Message):
         elif action == "grant_admin":
             uid = int(raw)
             with db_connect() as conn:
-                conn.execute("INSERT OR IGNORE INTO admin_users(user_id) VALUES (?)", (uid,))
-            await message.answer(f"Пользователь {uid} получил админку.")
+                cur = conn.execute("INSERT OR IGNORE INTO admin_users(user_id) VALUES (?)", (uid,))
+            if cur.rowcount:
+                await message.answer(f"Пользователь {uid} получил админку.")
+            else:
+                await message.answer(f"У пользователя {uid} уже есть админка.")
+        elif action == "revoke_admin":
+            uid = int(raw)
+            if is_owner(uid):
+                raise ValueError("Нельзя забрать админку у создателя.")
+            with db_connect() as conn:
+                cur = conn.execute("DELETE FROM admin_users WHERE user_id=?", (uid,))
+            if cur.rowcount:
+                await message.answer(f"У пользователя {uid} админка забрана.")
+            else:
+                await message.answer(f"У пользователя {uid} нет админки.")
         elif action == "cooldown":
             hours = float(raw)
             if not 0.1 <= hours <= 720:
