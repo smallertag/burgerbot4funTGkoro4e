@@ -1483,6 +1483,58 @@ async def cmd_okakset(message: types.Message):
     await message.answer("ну окак")
 
 
+ADMIN_CARD_PAGE_SIZE = 8
+
+
+def admin_card_catalog(action, uid, page, owner_id):
+    inventory = get_inventory(uid) if action == "take" else {}
+    cards = [
+        card for card in CARDS
+        if action == "give" or inventory.get(card["id"], 0) > 0
+    ]
+    title = "🃏 Выдать карточку" if action == "give" else "🗑 Забрать карточку"
+    header = f"{title}\n━━━━━━━━━━━━━━\n👤 Пользователь: {uid}\n\n"
+    cancel = [types.InlineKeyboardButton(
+        text="❌ Отмена",
+        callback_data=f"admcard:cancel:{owner_id}"
+    )]
+    if not cards:
+        return (
+            header + "У пользователя нет карточек.",
+            types.InlineKeyboardMarkup(inline_keyboard=[cancel])
+        )
+    total_pages = max(1, (len(cards) + ADMIN_CARD_PAGE_SIZE - 1) // ADMIN_CARD_PAGE_SIZE)
+    page = max(0, min(page, total_pages - 1))
+    rows = []
+    for card in cards[page * ADMIN_CARD_PAGE_SIZE:(page + 1) * ADMIN_CARD_PAGE_SIZE]:
+        if action == "take":
+            label = f"{card['emoji']} {card['name']} ×{inventory[card['id']]}"
+        else:
+            label = f"{card['emoji']} {card['name']}"
+        rows.append([types.InlineKeyboardButton(
+            text=label[:60],
+            callback_data=f"admcard:card:{action}:{card['id']}:{uid}:{page}:{owner_id}"
+        )])
+    nav = []
+    if page > 0:
+        nav.append(types.InlineKeyboardButton(
+            text="⬅️",
+            callback_data=f"admcard:page:{action}:{uid}:{page - 1}:{owner_id}"
+        ))
+    nav.append(types.InlineKeyboardButton(
+        text=f"{page + 1}/{total_pages}",
+        callback_data="admcard:noop"
+    ))
+    if page < total_pages - 1:
+        nav.append(types.InlineKeyboardButton(
+            text="➡️",
+            callback_data=f"admcard:page:{action}:{uid}:{page + 1}:{owner_id}"
+        ))
+    rows.append(nav)
+    rows.append(cancel)
+    return header + "Выбери карточку (один клик — 1 шт.):", types.InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 def admin_keyboard(owner_id):
     labels = [
         ("give_card", "🃏 Выдать карточку"),
@@ -1525,9 +1577,20 @@ async def admin_callback(callback: types.CallbackQuery):
         await callback.answer("Эта админ-панель принадлежит другому пользователю.", show_alert=True)
         return
     action = parts[1]
+    if action in {"give_card", "take_card"}:
+        mode = "give" if action == "give_card" else "take"
+        ADMIN_STATES[owner_id] = f"{action}_target"
+        await callback.answer()
+        if mode == "give":
+            prompt = "🃏 Выдача карточки\n\nОтправь ID пользователя или self.\n\nДля отмены /canceladmin"
+        else:
+            prompt = "🗑 Списание карточки\n\nОтправь ID пользователя или self.\n\nДля отмены /canceladmin"
+        try:
+            await callback.message.edit_text(prompt)
+        except Exception:
+            await callback.message.answer(prompt)
+        return
     prompts = {
-        "give_card": "Отправь: ID_пользователя_или_self ID_карточки [количество]\nПример: 123456 burger_1 2",
-        "take_card": "Отправь: ID_пользователя_или_self ID_карточки [количество]\nПример: 123456 burger_1 2",
         "give_points": "Отправь: ID_пользователя_или_self количество\nПример: 123456 100",
         "take_points": "Отправь: ID_пользователя_или_self количество\nПример: 123456 100",
         "give_currency": "Отправь: ID_пользователя_или_self количество",
@@ -1554,6 +1617,89 @@ async def admin_callback(callback: types.CallbackQuery):
         await callback.message.answer(f"{prompts[action]}\n\nДля отмены отправь /canceladmin")
 
 
+@dp.callback_query(F.data.startswith("admcard:"))
+async def admin_card_callback(callback: types.CallbackQuery):
+    parts = callback.data.split(":")
+    if len(parts) < 2:
+        await callback.answer()
+        return
+    if parts[1] == "noop":
+        await callback.answer()
+        return
+    try:
+        owner_id = int(parts[-1])
+    except (ValueError, IndexError):
+        await callback.answer("Некорректная кнопка.", show_alert=True)
+        return
+    if callback.from_user.id != owner_id or not is_admin(owner_id):
+        await callback.answer("Эта админ-панель принадлежит другому пользователю.", show_alert=True)
+        return
+    if parts[1] == "cancel":
+        try:
+            await callback.message.edit_text("Действие отменено.")
+        except Exception:
+            pass
+        await callback.answer()
+        return
+    if parts[1] == "page":
+        if len(parts) != 6:
+            await callback.answer("Некорректная кнопка.", show_alert=True)
+            return
+        action, uid, page = parts[2], int(parts[3]), int(parts[4])
+        text, keyboard = admin_card_catalog(action, uid, page, owner_id)
+        try:
+            await callback.message.edit_text(text, reply_markup=keyboard)
+        except Exception:
+            pass
+        await callback.answer()
+        return
+    if parts[1] == "card":
+        if len(parts) != 7:
+            await callback.answer("Некорректная кнопка.", show_alert=True)
+            return
+        action, card_id = parts[2], parts[3]
+        uid, page = int(parts[4]), int(parts[5])
+        card = next((c for c in CARDS if c["id"] == card_id), None)
+        if card is None:
+            await callback.answer("Карточка не найдена.", show_alert=True)
+            return
+        if action == "give":
+            add_card(uid, card_id)
+            await callback.answer(f"Выдано: {card['name']} ×1")
+            return
+        if action == "take":
+            with db_connect() as conn:
+                row = conn.execute(
+                    "SELECT amount FROM user_cards WHERE user_id=? AND card_id=?",
+                    (uid, card_id)
+                ).fetchone()
+                current = row[0] if row else 0
+                if current > 0:
+                    if current == 1:
+                        conn.execute(
+                            "DELETE FROM user_cards WHERE user_id=? AND card_id=?",
+                            (uid, card_id)
+                        )
+                    else:
+                        conn.execute(
+                            "UPDATE user_cards SET amount=amount-1 WHERE user_id=? AND card_id=?",
+                            (uid, card_id)
+                        )
+            if current > 0:
+                await callback.answer(f"Забрано: {card['name']} ×1")
+            else:
+                await callback.answer("У пользователя нет этой карточки.", show_alert=True)
+            text, keyboard = admin_card_catalog("take", uid, page, owner_id)
+            try:
+                await callback.message.edit_text(text, reply_markup=keyboard)
+            except Exception:
+                pass
+            return
+        await callback.answer("Неизвестное действие.", show_alert=True)
+        return
+    await callback.answer()
+
+
 @dp.message(Command("canceladmin"))
 async def cancel_admin(message: types.Message):
     ADMIN_STATES.pop(message.from_user.id, None)
@@ -1571,6 +1717,12 @@ async def admin_input_handler(message: types.Message):
     action = ADMIN_STATES.pop(user_id)
     raw = (message.text or "").strip()
     try:
+        if action in {"give_card_target", "take_card_target"}:
+            uid = user_id if raw.lower() == "self" else int(raw)
+            mode = "give" if action == "give_card_target" else "take"
+            text, keyboard = admin_card_catalog(mode, uid, 0, user_id)
+            await message.answer(text, reply_markup=keyboard)
+            return
         if action == "broadcast":
             with db_connect() as conn:
                 chats = [r[0] for r in conn.execute("SELECT chat_id FROM known_chats").fetchall()]
@@ -1583,43 +1735,6 @@ async def admin_input_handler(message: types.Message):
                 except Exception:
                     pass
             await message.answer(f"Готово. Отправлено в {sent} чатов из {len(chats)}.")
-        elif action == "give_card":
-            uid, card_id, *rest = raw.split()
-            uid = user_id if uid.lower() == "self" else int(uid)
-            amount = max(1, int(rest[0])) if rest else 1
-            if not any(c["id"] == card_id for c in CARDS):
-                raise ValueError("Не найден ID карточки. Посмотри ID в исходном коде.")
-            for _ in range(amount):
-                add_card(int(uid), card_id)
-            await message.answer(f"Выдано: {card_id} ×{amount} пользователю {uid}.")
-        elif action == "take_card":
-            uid, card_id, *rest = raw.split()
-            uid = user_id if uid.lower() == "self" else int(uid)
-            amount = max(1, int(rest[0])) if rest else 1
-            if not any(c["id"] == card_id for c in CARDS):
-                raise ValueError("Не найден ID карточки. Посмотри ID в исходном коде.")
-            with db_connect() as conn:
-                row = conn.execute(
-                    "SELECT amount FROM user_cards WHERE user_id=? AND card_id=?",
-                    (uid, card_id)
-                ).fetchone()
-                current = row[0] if row else 0
-                removed = min(amount, current)
-                if removed:
-                    if removed >= current:
-                        conn.execute(
-                            "DELETE FROM user_cards WHERE user_id=? AND card_id=?",
-                            (uid, card_id)
-                        )
-                    else:
-                        conn.execute(
-                            "UPDATE user_cards SET amount=amount-? WHERE user_id=? AND card_id=?",
-                            (removed, uid, card_id)
-                        )
-            if removed:
-                await message.answer(f"Забрано: {card_id} ×{removed} у пользователя {uid}.")
-            else:
-                await message.answer(f"У пользователя {uid} нет карточки {card_id}.")
         elif action in {"give_points", "give_currency", "give_rolls"}:
             uid, amount = raw.split()
             uid = user_id if uid.lower() == "self" else int(uid)
