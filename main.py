@@ -317,7 +317,7 @@ CARDS = [
         "rarity": "Легендарная",
         "emoji": "🔥",
         "weight": 1.5,
-        "image": "https://i.ibb.co/wF3HCP2k/burger-5.jpg"
+        "image": "https://raw.githubusercontent.com/smallertag/burgerbot4funTGkoro4e/main/card_images/mystic_burger.jpg"
     },
     {
         "id": "burger_12",
@@ -401,7 +401,7 @@ CARDS = [
         "rarity": "ЛИМИТКА",
         "emoji": "🍭",
         "weight": 16.67,
-        "image": "https://i.ibb.co/r2qCny7q/8345135a-7510-4ca4-8b22-f151e0070b7d.png",
+        "image": "https://raw.githubusercontent.com/smallertag/burgerbot4funTGkoro4e/main/card_images/mandarin_burger.jpg",
         "limited": True
     },
     {
