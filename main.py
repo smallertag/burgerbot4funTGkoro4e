@@ -367,11 +367,11 @@ CARDS = [
     # БОЖЕСТВЕННАЯ — отдельная редкость с одной карточкой (один слот)
     {
         "id": "divine_burger",
-        "name": "Божественный бургер",
+        "name": "Бублик с колбасой. (я был голоден)",
         "rarity": "БОЖЕСТВЕННАЯ",
         "emoji": "🌌",
         "weight": 0.02,
-        "image": "https://ibb.co/Cs5DsrTv"
+        "image": "https://ibb.co/1fs1g5YP"
     },
 
     # ЛИМИТКИ 27 ГОДА — это НЕ отдельная редкость.
@@ -879,11 +879,11 @@ def award_achievement(user_id, achievement_id):
 ACHIEVEMENTS = [
     ("rumor", "IT'S JUST A RUMOR", "Выбить карточку божественной редкости", True),
     ("full_roster", "FULL ROSTER", "Собрать все обычные карточки, кроме лимиток", True),
-    ("better_luck", "BETTER LUCK NEXT TIME", "Три обычные карточки подряд", True),
-    ("triple", "OHH BABY A TRIPLE", "Три особые редкие карточки подряд", True),
+    ("better_luck", "BETTER LUCK NEXT TIME", "Выбить три обычные карточки подряд", True),
+    ("triple", "OHH BABY A TRIPLE", "Выбить три особые (будь то лимитка,божественная или секретная карточка) карточки подряд", True),
     ("luck_draw", "LUCK OF THE DRAW", "Выбить любую лимитированную карточку", True),
     ("spender", "LITTLE SPENDER", "Потратить 2000 {currency_amount} за всё время", True),
-    ("at_what_cost", "AT WHAT COST", "После 10 роллов выбить секретную карточку", True),
+    ("at_what_cost", "AT WHAT COST", "После 10 неудачных роллов выбить секретную карточку", True),
     ("happy_new_year", "HAPPY NEW YEAR", "Выбить новогоднюю лимитку", False),
     ("all_limited", "WHO THE HELL ARE YOU?", "Собрать все лимитированные карточки", False),
 ]
