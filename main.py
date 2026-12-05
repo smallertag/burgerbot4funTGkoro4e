@@ -1486,12 +1486,16 @@ async def cmd_okakset(message: types.Message):
 def admin_keyboard(owner_id):
     labels = [
         ("give_card", "🃏 Выдать карточку"),
+        ("take_card", "🗑 Забрать карточку"),
         ("give_points", "⭐ Выдать очки"),
+        ("take_points", "➖ Забрать очки"),
         ("give_currency", f"{currency_emoji()} Выдать {currency_name()}"),
+        ("take_currency", f"➖ Забрать {currency_name()}"),
+        ("give_rolls", "🎲 Выдать роллы"),
+        ("take_rolls", "➖ Забрать роллы"),
         ("reset_cd", "⏱ Сбросить кулдаун"),
         ("broadcast", "📢 Глобальное объявление"),
         ("grant_admin", "🛡 Выдать админку"),
-        ("give_rolls", "🎲 Выдать роллы"),
         ("cooldown", "🌐 Изменить кулдаун всем"),
         ("weights", "🎯 Изменить шанс карточек"),
         ("double", "🎁 Шанс двойного выпадения"),
@@ -1523,12 +1527,16 @@ async def admin_callback(callback: types.CallbackQuery):
     action = parts[1]
     prompts = {
         "give_card": "Отправь: ID_пользователя_или_self ID_карточки [количество]\nПример: 123456 burger_1 2",
+        "take_card": "Отправь: ID_пользователя_или_self ID_карточки [количество]\nПример: 123456 burger_1 2",
         "give_points": "Отправь: ID_пользователя_или_self количество\nПример: 123456 100",
+        "take_points": "Отправь: ID_пользователя_или_self количество\nПример: 123456 100",
         "give_currency": "Отправь: ID_пользователя_или_self количество",
+        "take_currency": "Отправь: ID_пользователя_или_self количество",
+        "give_rolls": "Отправь: ID_пользователя_или_self количество",
+        "take_rolls": "Отправь: ID_пользователя_или_self количество",
         "reset_cd": "Отправь ID пользователя или слово self",
         "broadcast": "Напиши текст глобального объявления. Оно будет отправлено во все известные чаты бота.",
         "grant_admin": "Отправь Telegram ID пользователя, которому выдать админку.",
-        "give_rolls": "Отправь: ID_пользователя_или_self количество",
         "cooldown": "Укажи новый общий кулдаун в часах. Например: 5",
         "weights": "Укажи редкость и новый вес: Обычная 16.67\nРедкая 7.5\nЭпическая 3.5\nЛегендарная 1.5\nСЕКРЕТНАЯ 0.8\nБОЖЕСТВЕННАЯ 0.02",
         "double": "Укажи шанс двойного выпадения в процентах (например 0.5). Максимум 25."
@@ -1584,6 +1592,34 @@ async def admin_input_handler(message: types.Message):
             for _ in range(amount):
                 add_card(int(uid), card_id)
             await message.answer(f"Выдано: {card_id} ×{amount} пользователю {uid}.")
+        elif action == "take_card":
+            uid, card_id, *rest = raw.split()
+            uid = user_id if uid.lower() == "self" else int(uid)
+            amount = max(1, int(rest[0])) if rest else 1
+            if not any(c["id"] == card_id for c in CARDS):
+                raise ValueError("Не найден ID карточки. Посмотри ID в исходном коде.")
+            with db_connect() as conn:
+                row = conn.execute(
+                    "SELECT amount FROM user_cards WHERE user_id=? AND card_id=?",
+                    (uid, card_id)
+                ).fetchone()
+                current = row[0] if row else 0
+                removed = min(amount, current)
+                if removed:
+                    if removed >= current:
+                        conn.execute(
+                            "DELETE FROM user_cards WHERE user_id=? AND card_id=?",
+                            (uid, card_id)
+                        )
+                    else:
+                        conn.execute(
+                            "UPDATE user_cards SET amount=amount-? WHERE user_id=? AND card_id=?",
+                            (removed, uid, card_id)
+                        )
+            if removed:
+                await message.answer(f"Забрано: {card_id} ×{removed} у пользователя {uid}.")
+            else:
+                await message.answer(f"У пользователя {uid} нет карточки {card_id}.")
         elif action in {"give_points", "give_currency", "give_rolls"}:
             uid, amount = raw.split()
             uid = user_id if uid.lower() == "self" else int(uid)
@@ -1595,6 +1631,29 @@ async def admin_input_handler(message: types.Message):
                 conn.execute("INSERT OR IGNORE INTO user_stats(user_id) VALUES (?)", (uid,))
                 conn.execute(f"UPDATE user_stats SET {column}={column}+? WHERE user_id=?", (amount, uid))
             await message.answer(f"Готово: {amount} добавлено пользователю {uid}.")
+        elif action in {"take_points", "take_currency", "take_rolls"}:
+            uid, amount = raw.split()
+            uid = user_id if uid.lower() == "self" else int(uid)
+            amount = int(amount)
+            if amount <= 0:
+                raise ValueError("Количество должно быть положительным.")
+            column = {"take_points": "points", "take_currency": "candies", "take_rolls": "free_rolls"}[action]
+            with db_connect() as conn:
+                conn.execute("INSERT OR IGNORE INTO user_stats(user_id) VALUES (?)", (uid,))
+                current = conn.execute(
+                    f"SELECT {column} FROM user_stats WHERE user_id=?",
+                    (uid,)
+                ).fetchone()[0]
+                removed = min(amount, max(0, current))
+                if removed:
+                    conn.execute(
+                        f"UPDATE user_stats SET {column}={column}-? WHERE user_id=?",
+                        (removed, uid)
+                    )
+            if removed:
+                await message.answer(f"Забрано: {removed} у пользователя {uid}.")
+            else:
+                await message.answer(f"У пользователя {uid} нечего забирать.")
         elif action == "reset_cd":
             uid = user_id if raw.lower() == "self" else int(raw)
             with db_connect() as conn:
