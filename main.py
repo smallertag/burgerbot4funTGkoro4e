@@ -1851,7 +1851,7 @@ async def cmd_help(message: types.Message):
 @dp.message(Command("whatsnew"))
 async def cmd_whatsnew(message: types.Message):
     await message.answer(
-        "🎄 ОБНОВЛЕНИЕ 3.5 — «Я БОЮСЬ МАЛЕНЬКИХ ОБНОВЛЕНИЙ»\n"
+        "🎄 ОБНОВЛЕНИЕ 3.5.5 — «Я БОЮСЬ МАЛЕНЬКИХ ОБНОВЛЕНИЙ»\n"
         "━━━━━━━━━━━━━━\n\n"
         "🆕 ДОБАВЛЕНО:\n"
         "• Система достижений\n"
