@@ -14,8 +14,7 @@ from aiogram.dispatcher.middlewares.base import BaseMiddleware
 # НАСТРОЙКИ
 # ==========================================
 
-DEFAULT_TOKEN = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"
-TOKEN = os.getenv("BOT_TOKEN", DEFAULT_TOKEN)  # Токен задаётся переменной окружения BOT_TOKEN
+TOKEN = os.getenv("BOT_TOKEN", "привет")  # Токен можно переопределить через BOT_TOKEN
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
@@ -23,14 +22,17 @@ dp = Dispatcher()
 MOSCOW_TZ = timezone(timedelta(hours=3))
 # В контейнере база лежит в /app/data, локально — рядом с main.py.
 DB_NAME = os.getenv("DB_NAME") or ("/app/data/cards.db" if os.path.isdir("/app/data") else "cards.db")
+BOT_LOCK = None
 
 PROMO_CODE = "NEWYEAR2027"
 PROMO_FREE_ROLLS = 5
 CANDY_ROLL_PRICE = 500
-ADMIN_IDS = {123456789}  # ЗАМЕНИ 123456789 НА СВОЙ TELEGRAM ID
+ADMIN_IDS = {1841938493}  # Telegram ID администратора ДЕМЬЯН НЕ УДАЛЯЙ ПОЖАЛУЙСТА(((
 DOUBLE_DROP_CHANCE = 0.005  # 0.5% шанс получить две карты за один ролл
 INVENTORY_PER_PAGE = 8
 ACHIEVEMENTS_EXCLUDED_FROM_PROGRESS = {"happy_new_year", "all_limited"}
+ANNOUNCE_RARITIES = {"СЕКРЕТНАЯ", "БОЖЕСТВЕННАЯ"}
+ANNOUNCE_LIMITED_MAX_CHANCE = 0.01  # лимитки реже 1% тоже идут в глобальные объявления
 
 NEW_YEAR = datetime(2027, 1, 1, 0, 0, 0, tzinfo=MOSCOW_TZ)
 
@@ -47,18 +49,21 @@ def current_cooldown():
 
 
 def currency_name():
-    now = datetime.now(MOSCOW_TZ)
-    # Название ресурса меняется по календарю, само количество в БД сохраняется.
-    if now.month == 10:
-        return "тыквы"
-    if (now.month == 12 and now.day >= 15) or (now.month == 1 and now.day <= 10):
+    # До Нового 2027 года — новогодние леденцы, после — обычные монеты.
+    if datetime.now(MOSCOW_TZ) < NEW_YEAR:
         return "новогодние леденцы"
     return "монеты"
 
 
+def currency_name_for_amount():
+    # Родительный падеж для фраз вроде «500 леденцов» / «500 монет».
+    if "леденцы" in currency_name():
+        return "новогодних леденцов"
+    return "монет"
+
+
 def currency_emoji():
-    name = currency_name()
-    return "🎃" if name == "тыквы" else ("🍭" if "леденцы" in name else "🪙")
+    return "🍭" if "леденцы" in currency_name() else "🪙"
 
 
 # ==========================================
@@ -114,6 +119,7 @@ BURGER_IMAGES = [
 
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message):
+    currency = currency_name()
     await message.answer(
         "Привет! Я готов присылать бургеры и Соню. Просто напиши мне!\n\n"
         "🃏 Команды:\n"
@@ -122,8 +128,8 @@ async def cmd_start(message: types.Message):
         "/achievements — достижения\n"
         "/inventory — посмотреть коллекцию\n"
         "/top — таблица лидеров\n"
-        "/candies — монеты и очки\n"
-        "/buyroll — купить попытку\n"
+        f"/candies — {currency} и очки\n"
+        f"/buyroll — купить попытку за {currency}\n"
         "/promo — активировать промокод\n"
         "/help — список команд\n"
         "/whatsnew — последние обновления\n"
@@ -204,7 +210,7 @@ CARDS = [
         "rarity": "Обычная",
         "emoji": "🍔",
         "weight": 16.67,
-        "image": "https://ibb.co/XZkXDwqN"
+        "image": "https://ibb.co/7JxpN3yF"
     },
     {
         "id": "burger_13",
@@ -223,7 +229,7 @@ CARDS = [
         "rarity": "Необычная",
         "emoji": "🍗",
         "weight": 8.33,
-        "image": "https://ibb.co/Xrd12qSj"
+        "image": "https://ibb.co/fP4TwrY"
     },
     {
         "id": "burger_5",
@@ -274,7 +280,7 @@ CARDS = [
         "rarity": "Редкая",
         "emoji": "💎",
         "weight": 7.5,
-        "image": "https://ibb.co/TDkZs4N9"
+        "image": "https://ibb.co/fVsRd7hp"
     },
 
     # ЭПИЧЕСКИЕ
@@ -312,7 +318,7 @@ CARDS = [
         "rarity": "Легендарная",
         "emoji": "🔥",
         "weight": 1.5,
-        "image": "https://ibb.co/HLLMs8bq"
+        "image": "https://ibb.co/hJ5q0Wt4"
     },
     {
         "id": "burger_12",
@@ -328,7 +334,7 @@ CARDS = [
         "rarity": "Легендарная",
         "emoji": "🔥",
         "weight": 1.5,
-        "image": "https://ibb.co/jPnjp7bw"
+        "image": "https://ibb.co/TMzH92Rk"
     },
 
     # СЕКРЕТНЫЕ
@@ -365,7 +371,7 @@ CARDS = [
         "rarity": "БОЖЕСТВЕННАЯ",
         "emoji": "🌌",
         "weight": 0.02,
-        "image": ""
+        "image": "https://ibb.co/Cs5DsrTv"
     },
 
     # ЛИМИТКИ 27 ГОДА — это НЕ отдельная редкость.
@@ -405,7 +411,7 @@ CARDS = [
         "rarity": "ЛИМИТКА",
         "emoji": "🍭",
         "weight": 16.67,
-        "image": "",
+        "image": "https://res.cloudinary.com/n5grbdke/image/upload/f_auto,q_auto/photo_2026-12-05_03-33-09",
         "limited": True
     },
     {
@@ -414,7 +420,7 @@ CARDS = [
         "rarity": "ЛИМИТКА",
         "emoji": "🍭",
         "weight": 7.5,
-        "image": "",
+        "image": "https://res.cloudinary.com/n5grbdke/image/upload/f_auto,q_auto/photo_2026-12-05_03-33-13",
         "limited": True
     },
     {
@@ -423,7 +429,7 @@ CARDS = [
         "rarity": "ЛИМИТКА",
         "emoji": "🍭",
         "weight": 7.5,
-        "image": "",
+        "image": "https://res.cloudinary.com/n5grbdke/image/upload/f_auto,q_auto/photo_2026-12-05_03-33-16",
         "limited": True
     },
     {
@@ -432,7 +438,7 @@ CARDS = [
         "rarity": "ЛИМИТКА",
         "emoji": "🍭",
         "weight": 3.5,
-        "image": "",
+        "image": "https://res.cloudinary.com/n5grbdke/image/upload/f_auto,q_auto/photo_2026-12-05_03-33-19",
         "limited": True
     },
     {
@@ -441,7 +447,7 @@ CARDS = [
         "rarity": "ЛИМИТКА",
         "emoji": "🍭",
         "weight": 1.5,
-        "image": "",
+        "image": "https://ibb.co/tfXwtBD",
         "limited": True
     }
 ]
@@ -487,6 +493,36 @@ def get_random_card():
 # ==========================================
 # 6. БАЗА ДАННЫХ
 # ==========================================
+
+def acquire_instance_lock():
+    """Не даёт запустить два локальных экземпляра бота одновременно."""
+    lock_path = f"{DB_NAME}.lock"
+    try:
+        lock_file = open(lock_path, "a+")
+    except OSError as exc:
+        logging.warning("Не удалось открыть lock-файл %s: %s", lock_path, exc)
+        return None
+
+    try:
+        if os.name == "nt":
+            import msvcrt
+            lock_file.seek(0)
+            lock_file.write("lock")
+            lock_file.flush()
+            lock_file.seek(0)
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        lock_file.close()
+        raise RuntimeError(
+            "Бот уже запущен в другом окне или процессе. "
+            "Закрой второй экземпляр и запусти снова."
+        ) from exc
+
+    return lock_file
+
 
 def db_connect():
     return sqlite3.connect(DB_NAME)
@@ -558,6 +594,13 @@ def init_cards_db():
         ):
             if column not in columns:
                 conn.execute(f"ALTER TABLE user_stats ADD COLUMN {column} {definition}")
+
+        # В старых версиях known_chats была без chat_title.
+        chat_columns = {row[1] for row in conn.execute("PRAGMA table_info(known_chats)")}
+        for column, definition in (("chat_type", "TEXT"), ("chat_title", "TEXT")):
+            if column not in chat_columns:
+                conn.execute(f"ALTER TABLE known_chats ADD COLUMN {column} {definition}")
+
         for admin_id in ADMIN_IDS:
             conn.execute("INSERT OR IGNORE INTO admin_users(user_id) VALUES (?)", (admin_id,))
         conn.execute("INSERT OR IGNORE INTO bot_settings(setting, value) VALUES ('cooldown', 'auto')")
@@ -750,8 +793,27 @@ def get_remaining_cooldown(user_id):
 # 7. ГЛОБАЛЬНОЕ ОБЪЯВЛЕНИЕ
 # ==========================================
 
+def is_really_rare_card(card):
+    """Объявляем только божественные, секретные и реально редкие лимитки."""
+    if card["rarity"] in ANNOUNCE_RARITIES:
+        return True
+    if card["rarity"] != "ЛИМИТКА":
+        return False
+
+    available = get_available_cards()
+    if card not in available:
+        return False
+
+    total_weight = sum(get_effective_weight(c) for c in available)
+    if total_weight <= 0:
+        return False
+
+    chance = get_effective_weight(card) / total_weight
+    return chance <= ANNOUNCE_LIMITED_MAX_CHANCE
+
+
 async def broadcast_rare_card(user, card):
-    if card["rarity"] not in ("СЕКРЕТНАЯ", "ЛИМИТКА", "БОЖЕСТВЕННАЯ"):
+    if not is_really_rare_card(card):
         return
 
     username = (
@@ -820,7 +882,7 @@ ACHIEVEMENTS = [
     ("better_luck", "BETTER LUCK NEXT TIME", "Три обычные карточки подряд", True),
     ("triple", "OHH BABY A TRIPLE", "Три особые редкие карточки подряд", True),
     ("luck_draw", "LUCK OF THE DRAW", "Выбить любую лимитированную карточку", True),
-    ("spender", "LITTLE SPENDER", "Потратить 2000 монет за всё время", True),
+    ("spender", "LITTLE SPENDER", "Потратить 2000 {currency_amount} за всё время", True),
     ("at_what_cost", "AT WHAT COST", "После 10 роллов выбить секретную карточку", True),
     ("happy_new_year", "HAPPY NEW YEAR", "Выбить новогоднюю лимитку", False),
     ("all_limited", "WHO THE HELL ARE YOU?", "Собрать все лимитированные карточки", False),
@@ -892,7 +954,7 @@ async def deliver_card(message, user, card, duplicate_note="", count_spin=True):
         f"⭐ Очки: +{reward['points']}\n"
         f"{currency_emoji()} {currency.capitalize()}: +{reward['candies']}\n\n"
         f"🏆 Всего очков: {stats['points']}\n"
-        f"{currency_emoji()} Всего {currency}: {stats['candies']}"
+        f"{currency_emoji()} Всего {currency_name_for_amount()}: {stats['candies']}"
     )
     image = card.get("image", "")
     if image.startswith(("https://", "http://")):
@@ -920,7 +982,7 @@ async def perform_roll(message, free_roll=False, bought_roll=False):
                 return
     elif bought_roll:
         if stats["candies"] < CANDY_ROLL_PRICE:
-            await message.answer(f"Недостаточно {currency_name()}!")
+            await message.answer(f"Недостаточно {currency_name_for_amount()}!")
             return
         with db_connect() as conn:
             conn.execute("UPDATE user_stats SET candies=candies-? WHERE user_id=?", (CANDY_ROLL_PRICE, user_id))
@@ -970,7 +1032,7 @@ async def cmd_roll(message: types.Message):
         await message.answer(
             "⏳ Ты уже выбивал карточку!\n\n"
             f"Следующая попытка через: {hours} ч. {minutes} мин.\n\n"
-            f"{currency_emoji()} Можно купить дополнительную попытку за {CANDY_ROLL_PRICE} {currency_name()}: "
+            f"{currency_emoji()} Можно купить дополнительную попытку за {CANDY_ROLL_PRICE} {currency_name_for_amount()}: "
             "/buyroll"
         )
         return
@@ -998,7 +1060,7 @@ async def cmd_buyroll(message: types.Message):
 
     if stats["candies"] < CANDY_ROLL_PRICE:
         await message.answer(
-            f"{currency_emoji()} Недостаточно {currency_name()}!\n\n"
+            f"{currency_emoji()} Недостаточно {currency_name_for_amount()}!\n\n"
             f"Нужно: {CANDY_ROLL_PRICE}\n"
             f"У тебя: {stats['candies']}"
         )
@@ -1070,13 +1132,13 @@ async def cmd_candies(message: types.Message):
     currency = currency_name()
     emoji = currency_emoji()
     await message.answer(
-        "🪙 ТВОИ РЕСУРСЫ\n"
+        f"{emoji} ТВОИ РЕСУРСЫ\n"
         "━━━━━━━━━━━━━━\n\n"
         f"⭐ Очки: {stats['points']}\n"
         f"{emoji} {currency.capitalize()}: {stats['candies']}\n"
         f"🎁 Бесплатные попытки: {stats['free_rolls']}\n\n"
         "━━━━━━━━━━━━━━\n"
-        f"🛒 Дополнительная попытка: {CANDY_ROLL_PRICE} {currency}\n"
+        f"🛒 Дополнительная попытка: {CANDY_ROLL_PRICE} {currency_name_for_amount()}\n"
         "Команда: /buyroll"
     )
 
@@ -1353,9 +1415,11 @@ async def cmd_achievements(message: types.Message):
     countable = [a for a in visible if a[3]]
     done = sum(1 for a in countable if a[0] in earned)
     lines = ["🏆 ДОСТИЖЕНИЯ", "━━━━━━━━━━━━━━", f"📊 Прогресс: {done}/{len(countable)}", ""]
+    currency_amount = currency_name_for_amount()
     for aid, title, description, counts in visible:
         status = "✅" if aid in earned else "🔒"
         suffix = "" if counts else " · сезонное"
+        description = description.replace("{currency_amount}", currency_amount)
         lines.append(f"{status} **{title}**{suffix}\n{description}")
     await message.answer("\n\n".join(lines), parse_mode="Markdown")
 
@@ -1371,7 +1435,7 @@ def admin_keyboard(owner_id):
     labels = [
         ("give_card", "🃏 Выдать карточку"),
         ("give_points", "⭐ Выдать очки"),
-        ("give_currency", "🪙 Выдать монеты"),
+        ("give_currency", f"{currency_emoji()} Выдать {currency_name()}"),
         ("reset_cd", "⏱ Сбросить кулдаун"),
         ("broadcast", "📢 Глобальное объявление"),
         ("grant_admin", "🛡 Выдать админку"),
@@ -1527,6 +1591,7 @@ async def admin_input_handler(message: types.Message):
 
 @dp.message(Command("help"))
 async def cmd_help(message: types.Message):
+    currency = currency_name()
     await message.answer(
         "📚 СПИСОК КОМАНД\n"
         "━━━━━━━━━━━━━━\n\n"
@@ -1539,8 +1604,8 @@ async def cmd_help(message: types.Message):
 
         "🏆 ЭКОНОМИКА\n"
         "/top — таблица лидеров\n"
-        "/candies — монеты и очки\n"
-        "/buyroll — купить попытку за монеты\n"
+        f"/candies — {currency} и очки\n"
+        f"/buyroll — купить попытку за {currency}\n"
         "/promo — активировать промокод\n\n"
 
         "🍔 ДРУГОЕ\n"
@@ -1566,14 +1631,14 @@ async def cmd_whatsnew(message: types.Message):
         "• Система достижений\n"
         "• 8 карточек «Лимитка 27 года» в обычной редкости ЛИМИТКА\n"
         "• Шанс двойного выпадения карточек\n"
-        "• Админ-панель /adminpanel\n"
         "• Промокод NEWYEAR2027 на 5 роллов\n\n"
         "🔧 ИЗМЕНЕНО:\n"
         "• /inventory теперь постраничный\n"
         "• /cards листает карточки редактированием сообщения\n"
         "• Лимитки 27 года доступны до 1 января 2027 года\n"
+        "• Глобальные объявления только для божественных, секретных и самых редких лимиток\n"
         "• Кнопки альбома и админ-панели защищены от чужих нажатий\n"
-        "• Ресурс автоматически меняет название в зависимости от сезона\n"
+        "• До 1 января 2027 года валюта — новогодние леденцы, потом — монеты\n"
         "• В рейтинге имена игроков отображаются без активного упоминания\n\n"
         "🏆 Новая команда: /achievements\n"
         "🎁 Используй /promo NEWYEAR2027\n\n"
@@ -1589,11 +1654,13 @@ async def cmd_whatsnew(message: types.Message):
 async def main():
     logging.basicConfig(level=logging.INFO)
 
-    if TOKEN == DEFAULT_TOKEN or ":" not in TOKEN:
+    if not TOKEN or ":" not in TOKEN:
         raise RuntimeError(
-            "Задай переменную окружения BOT_TOKEN с токеном от @BotFather."
+            "Задай токен в TOKEN или через переменную окружения BOT_TOKEN."
         )
 
+    global BOT_LOCK
+    BOT_LOCK = acquire_instance_lock()
     init_cards_db()
 
     await bot.set_my_commands([
@@ -1619,7 +1686,7 @@ async def main():
         ),
         types.BotCommand(
             command="candies",
-            description="Монеты и очки"
+            description="Валюта и очки"
         ),
         types.BotCommand(
             command="buyroll",
