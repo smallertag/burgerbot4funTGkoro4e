@@ -14,7 +14,7 @@ from aiogram.dispatcher.middlewares.base import BaseMiddleware
 # НАСТРОЙКИ
 # ==========================================
 
-TOKEN = os.getenv("BOT_TOKEN", "9140669630:AAG-dzTr5-VntMwj-1mqoI1YZoT7aehzhdc")  # Токен можно переопределить через BOT_TOKEN
+TOKEN = os.getenv("BOT_TOKEN", "токен здесь")  # Токен можно переопределить через BOT_TOKEN
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
