@@ -14,7 +14,7 @@ from aiogram.dispatcher.middlewares.base import BaseMiddleware
 # НАСТРОЙКИ
 # ==========================================
 
-TOKEN = os.getenv("BOT_TOKEN", "привет")  # Токен можно переопределить через BOT_TOKEN
+TOKEN = os.getenv("BOT_TOKEN", "9140669630:AAG-dzTr5-VntMwj-1mqoI1YZoT7aehzhdc")  # Токен можно переопределить через BOT_TOKEN
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
@@ -27,8 +27,29 @@ BOT_LOCK = None
 PROMO_CODES = {
     "NEWYEAR2027": {"rolls": 3, "active": False, "label": "Новогодний промокод"},
     "GIFT2027": {"rolls": 5, "active": True, "label": "Новогодняя щедрость"},
+    "BACK": {
+        "rolls": 5,
+        "candies": 500,
+        "roulette_spins": 2,
+        "active": True,
+        "label": "Возвращение",
+    },
 }
 CANDY_ROLL_PRICE = 500
+ROULETTE_COOLDOWN = 12 * 60 * 60
+ROULETTE_PRICE = 300
+# Сумма шансов = 100%. Божественная карточка: 0,1% на любую из двух.
+ROULETTE_REWARDS = [
+    (50, 20.0),
+    (100, 20.0),
+    (200, 20.0),
+    (300, 10.0),
+    (400, 10.0),
+    (500, 10.0),
+    (1000, 5.0),
+    ("boost", 4.9),
+    ("divine", 0.1),
+]
 ADMIN_IDS = {1841938493}  # Telegram ID администратора ДЕМЬЯН НЕ УДАЛЯЙ ПОЖАЛУЙСТА(((
 DOUBLE_DROP_CHANCE = 0.005  # 0.5% шанс получить две карты за один ролл
 BOOST_DROP_CHANCE = 0.03  # 3% шанс получить бустер за ролл
@@ -154,6 +175,7 @@ async def cmd_start(message: types.Message):
         "/inventory — посмотреть коллекцию\n"
         "/tasks — задания\n"
         "/boosts — бустеры\n"
+        "/roulette — рулетка раз в 12 часов\n"
         "/top — таблица лидеров\n"
         f"/candies — {currency} и очки\n"
         f"/buyroll — купить попытку за {currency}\n"
@@ -633,6 +655,12 @@ def init_cards_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER,
             boost_type TEXT, obtained_at INTEGER,
             activated_at INTEGER, expires_at INTEGER)""")
+        # Отдельная история бесплатной и бонусных прокруток рулетки.
+        conn.execute("""CREATE TABLE IF NOT EXISTS roulette_data (
+            user_id INTEGER PRIMARY KEY,
+            last_spin INTEGER DEFAULT 0,
+            bonus_spins INTEGER DEFAULT 0
+        )""")
         # Миграция старой базы без удаления коллекций и статистики
         columns = {row[1] for row in conn.execute("PRAGMA table_info(user_stats)")}
         for column, definition in (
@@ -1440,6 +1468,249 @@ async def boost_callback(callback: types.CallbackQuery):
     await callback.answer()
 
 
+# ==========================================
+# 8. 🎰 РУЛЕТКА
+# ==========================================
+
+def get_roulette_data(user_id):
+    with db_connect() as conn:
+        conn.execute("""
+            INSERT OR IGNORE INTO roulette_data (user_id, last_spin, bonus_spins)
+            VALUES (?, 0, 0)
+        """, (user_id,))
+        row = conn.execute(
+            "SELECT last_spin, bonus_spins FROM roulette_data WHERE user_id=?",
+            (user_id,)
+        ).fetchone()
+    return {"last_spin": int(row[0] or 0), "bonus_spins": int(row[1] or 0)}
+
+
+def get_roulette_remaining(user_id):
+    data = get_roulette_data(user_id)
+    now = int(datetime.now(timezone.utc).timestamp())
+    return max(0, ROULETTE_COOLDOWN - (now - data["last_spin"]))
+
+
+def render_roulette(user_id):
+    data = get_roulette_data(user_id)
+    stats = get_user_stats(user_id)
+    remaining = get_roulette_remaining(user_id)
+    currency = currency_name_for_amount()
+    emoji = currency_emoji()
+
+    lines = [
+        "🎰 РУЛЕТКА",
+        "━━━━━━━━━━━━━━",
+        "",
+        f"{emoji} Твои средства: {stats['candies']} {currency}",
+        f"🎟 Бонусные прокрутки: {data['bonus_spins']}",
+        "",
+        "🎁 ВОЗМОЖНЫЕ НАГРАДЫ:",
+        "",
+        "🍬 50 / 100 / 200 конфет — 60%",
+        "🍬 300 / 400 / 500 конфет — 30%",
+        "💰 1000 конфет — 5%",
+        "🎁 Случайный бустер — 4,9%",
+        "🌌 Божественная карточка — 0,1%",
+        "",
+        "━━━━━━━━━━━━━━",
+    ]
+    buttons = []
+
+    if data["bonus_spins"] > 0:
+        lines += ["", "🎟 У тебя есть бонусная прокрутка!"]
+        buttons.append([types.InlineKeyboardButton(
+            text="🎰 Использовать бонусную прокрутку",
+            callback_data=f"roulette:spin:{user_id}"
+        )])
+    elif remaining <= 0:
+        lines += ["", "✅ Бесплатная прокрутка доступна!"]
+        buttons.append([types.InlineKeyboardButton(
+            text="🎰 КРУТИТЬ РУЛЕТКУ",
+            callback_data=f"roulette:spin:{user_id}"
+        )])
+    else:
+        hours = remaining // 3600
+        minutes = (remaining % 3600) // 60
+        seconds = remaining % 60
+        lines += ["", "⏳ Бесплатная прокрутка через:",
+                  f"{hours} ч. {minutes} мин. {seconds} сек."]
+        if stats["candies"] >= ROULETTE_PRICE:
+            buttons.append([types.InlineKeyboardButton(
+                text=f"🍬 Купить прокрутку за {ROULETTE_PRICE}",
+                callback_data=f"roulette:buy:{user_id}"
+            )])
+
+    buttons.append([types.InlineKeyboardButton(
+        text="🔄 Обновить", callback_data=f"roulette:refresh:{user_id}"
+    )])
+    return "\n".join(lines), types.InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def take_roulette_spin(user_id, paid=False):
+    """Атомарно списывает покупку или отмечает использованную прокрутку."""
+    now = int(datetime.now(timezone.utc).timestamp())
+    with db_connect() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO roulette_data (user_id, last_spin, bonus_spins) VALUES (?, 0, 0)",
+            (user_id,)
+        )
+        row = conn.execute(
+            "SELECT last_spin, bonus_spins FROM roulette_data WHERE user_id=?",
+            (user_id,)
+        ).fetchone()
+        last_spin, bonus_spins = int(row[0] or 0), int(row[1] or 0)
+        remaining = ROULETTE_COOLDOWN - (now - last_spin)
+
+        if paid:
+            if remaining <= 0:
+                return "free_available"
+            cur = conn.execute(
+                "UPDATE user_stats SET candies=candies-? WHERE user_id=? AND candies>=?",
+                (ROULETTE_PRICE, user_id, ROULETTE_PRICE)
+            )
+            if cur.rowcount == 0:
+                return "no_candies"
+            return "paid"
+
+        if bonus_spins > 0:
+            cur = conn.execute(
+                "UPDATE roulette_data SET bonus_spins=bonus_spins-1 "
+                "WHERE user_id=? AND bonus_spins>0", (user_id,)
+            )
+            return "bonus" if cur.rowcount else "cooldown"
+
+        if remaining > 0:
+            return "cooldown"
+
+        conn.execute(
+            "UPDATE roulette_data SET last_spin=? WHERE user_id=?",
+            (now, user_id)
+        )
+        return "free"
+
+
+def get_roulette_reward():
+    return random.choices(
+        [item[0] for item in ROULETTE_REWARDS],
+        weights=[item[1] for item in ROULETTE_REWARDS],
+        k=1
+    )[0]
+
+
+async def give_roulette_reward(message, user):
+    reward = get_roulette_reward()
+
+    if reward == "divine":
+        divine_cards = [card for card in CARDS if card.get("rarity") == "БОЖЕСТВЕННАЯ"]
+        if not divine_cards:
+            logging.error("В рулетке нет карточек редкости БОЖЕСТВЕННАЯ.")
+            await message.answer("❌ Божественные карточки пока не найдены. Обратись к администратору.")
+            return
+        card = random.choice(divine_cards)
+        await message.answer(
+            "🌌 НЕВЕРОЯТНОЕ ВЫПАДЕНИЕ!\n"
+            "━━━━━━━━━━━━━━\n\n"
+            "Тебе выпала божественная карточка!"
+        )
+        await deliver_card(
+            message, user, card,
+            duplicate_note="🎰 ВЫПАЛА ИЗ РУЛЕТКИ!",
+            count_spin=False
+        )
+        return
+
+    if reward == "boost":
+        boost_type = random.choice(list(BOOST_TYPES.keys()))
+        add_boost(user.id, boost_type)
+        info = BOOST_TYPES[boost_type]
+        await message.answer(
+            "🎁 РУЛЕТКА ВЫДАЛА БУСТЕР!\n"
+            "━━━━━━━━━━━━━━\n\n"
+            f"{info['name']}\n{info['description']}\n\n"
+            "Активировать его можно через /boosts."
+        )
+        return
+
+    amount = int(reward)
+    add_roulette_candies(user.id, amount)
+    stats = get_user_stats(user.id)
+    await message.answer(
+        "🎉 ТЫ ВЫИГРАЛ В РУЛЕТКЕ!\n"
+        "━━━━━━━━━━━━━━\n\n"
+        f"🍬 Награда: +{amount} конфет\n\n"
+        f"{currency_emoji()} Теперь у тебя: {stats['candies']} {currency_name_for_amount()}."
+    )
+
+
+def add_roulette_candies(user_id, amount):
+    with db_connect() as conn:
+        conn.execute(
+            "UPDATE user_stats SET candies=candies+? WHERE user_id=?",
+            (amount, user_id)
+        )
+
+
+@dp.message(Command("roulette"))
+async def cmd_roulette(message: types.Message):
+    text, keyboard = render_roulette(message.from_user.id)
+    await message.answer(text, reply_markup=keyboard)
+
+
+@dp.callback_query(F.data.startswith("roulette:"))
+async def roulette_callback(callback: types.CallbackQuery):
+    parts = callback.data.split(":")
+    if len(parts) != 3:
+        await callback.answer("Кнопка устарела.", show_alert=True)
+        return
+    try:
+        owner_id = int(parts[2])
+    except ValueError:
+        await callback.answer("Некорректная кнопка.", show_alert=True)
+        return
+    if callback.from_user.id != owner_id:
+        await callback.answer("Это меню открыл не ты 🙂", show_alert=True)
+        return
+
+    action = parts[1]
+    if action == "refresh":
+        text, keyboard = render_roulette(owner_id)
+        try:
+            await callback.message.edit_text(text, reply_markup=keyboard)
+        except Exception:
+            pass
+        await callback.answer()
+        return
+
+    if action not in ("spin", "buy"):
+        await callback.answer("Неизвестное действие.", show_alert=True)
+        return
+
+    result = take_roulette_spin(owner_id, paid=(action == "buy"))
+    errors = {
+        "cooldown": "⏳ Бесплатная прокрутка ещё не восстановилась!",
+        "no_candies": f"Недостаточно конфет! Нужно {ROULETTE_PRICE}.",
+        "free_available": "Бесплатная прокрутка уже доступна! Нажми обычную кнопку.",
+    }
+    if result in errors:
+        await callback.answer(errors[result], show_alert=True)
+        return
+
+    await callback.answer("🎰 Рулетка крутится!")
+    try:
+        await callback.message.edit_text(
+            "🎰 РУЛЕТКА КРУТИТСЯ...\n"
+            "━━━━━━━━━━━━━━\n\n"
+            "🍀 Удачи! Ожидаем результат..."
+        )
+    except Exception:
+        pass
+
+    await give_roulette_reward(callback.message, callback.from_user)
+    text, keyboard = render_roulette(owner_id)
+    await callback.message.answer(text, reply_markup=keyboard)
+
+
 async def deliver_card(message, user, card, duplicate_note="", count_spin=True, extra_achievements=None):
     user_id = user.id
     previous_amount = get_card_count(user_id, card["id"])
@@ -1614,69 +1885,67 @@ async def cmd_promo(message: types.Message):
     parts = message.text.split(maxsplit=1)
 
     if len(parts) < 2:
-        active = [
-            (code, data) for code, data in PROMO_CODES.items()
-            if data["active"]
-        ]
-        expired = [
-            (code, data) for code, data in PROMO_CODES.items()
-            if not data["active"]
-        ]
+        active = [(code, data) for code, data in PROMO_CODES.items() if data["active"]]
+        expired = [(code, data) for code, data in PROMO_CODES.items() if not data["active"]]
         lines = ["🎁 ПРОМОКОДЫ", "━━━━━━━━━━━━━━", ""]
         if active:
-            lines.append("✅ Активный:")
+            lines.append("✅ Активные:")
             for code, data in active:
-                lines.append(f"• {code} — {data['rolls']} бесплатных попыток")
+                lines.append(f"• {code} — {data.get('rolls', 0)} роллов")
+                if data.get("candies", 0):
+                    lines.append(f"  🍬 +{data['candies']} конфет")
+                if data.get("roulette_spins", 0):
+                    lines.append(f"  🎰 +{data['roulette_spins']} прокрутки рулетки")
         if expired:
-            lines.append("")
-            lines.append("❌ Истёкший:")
+            lines += ["", "❌ Истёкшие:"]
             for code, data in expired:
-                lines.append(f"• {code} — {data['rolls']} бесплатные попытки")
+                lines.append(f"• {code}")
         lines += ["", "Использование: /promo КОД"]
         await message.answer("\n".join(lines))
         return
 
     code = parts[1].strip().upper()
     data = PROMO_CODES.get(code)
-
     if data is None:
         await message.answer("❌ Неверный промокод.")
         return
-
     if not data["active"]:
         await message.answer("❌ Этот промокод истёк.")
         return
 
-    rolls = data["rolls"]
+    rolls = int(data.get("rolls", 0))
+    candies = int(data.get("candies", 0))
+    roulette_spins = int(data.get("roulette_spins", 0))
 
     with db_connect() as conn:
+        conn.execute("INSERT OR IGNORE INTO user_stats (user_id) VALUES (?)", (user_id,))
+        conn.execute("""INSERT OR IGNORE INTO roulette_data (user_id, last_spin, bonus_spins)
+                      VALUES (?, 0, 0)""", (user_id,))
         try:
-            conn.execute("""
-                INSERT INTO promo_uses (user_id, promo_code)
-                VALUES (?, ?)
-            """, (user_id, code))
-
-        except sqlite3.IntegrityError:
-            await message.answer(
-                "❌ Ты уже активировал этот промокод!"
+            conn.execute(
+                "INSERT INTO promo_uses (user_id, promo_code) VALUES (?, ?)",
+                (user_id, code)
             )
+        except sqlite3.IntegrityError:
+            await message.answer("❌ Ты уже активировал этот промокод!")
             return
 
-        conn.execute("""
-            INSERT OR IGNORE INTO user_stats (user_id)
-            VALUES (?)
-        """, (user_id,))
-
-        conn.execute("""
-            UPDATE user_stats
-            SET free_rolls = free_rolls + ?
-            WHERE user_id = ?
-        """, (rolls, user_id))
+        conn.execute(
+            "UPDATE user_stats SET free_rolls=free_rolls+?, candies=candies+? WHERE user_id=?",
+            (rolls, candies, user_id)
+        )
+        conn.execute(
+            "UPDATE roulette_data SET bonus_spins=bonus_spins+? WHERE user_id=?",
+            (roulette_spins, user_id)
+        )
 
     await message.answer(
-        "🎄 ПРОМОКОД АКТИВИРОВАН!\n\n"
-        f"🎁 Ты получил {rolls} бесплатных попыток!\n"
-        "Используй /roll."
+        "🎁 ПРОМОКОД АКТИВИРОВАН!\n"
+        "━━━━━━━━━━━━━━\n\n"
+        f"🃏 Бесплатные роллы: +{rolls}\n"
+        f"🍬 Конфеты: +{candies}\n"
+        f"🎰 Прокрутки рулетки: +{roulette_spins}\n\n"
+        "Приятной игры! 🍔"
     )
 
 
@@ -2604,7 +2873,8 @@ async def cmd_help(message: types.Message):
 
         "🎯 ЗАДАНИЯ И БУСТЫ\n"
         "/tasks — ежедневные и еженедельные задания\n"
-        "/boosts — бустеры и их активация\n\n"
+        "/boosts — бустеры и их активация\n"
+        "/roulette — открыть рулетку\n\n"
 
         "🍔 ДРУГОЕ\n"
         "/start — приветствие\n"
@@ -2623,23 +2893,24 @@ async def cmd_help(message: types.Message):
 @dp.message(Command("whatsnew"))
 async def cmd_whatsnew(message: types.Message):
     await message.answer(
-        "🎄 ОБНОВЛЕНИЕ 4.0 — «НОВОГОДНЯЯ ЩЕДРОСТЬ»\n"
+        "🎰 ОБНОВЛЕНИЕ 4.1 — «РУЛЕТКА»\n"
         "━━━━━━━━━━━━━━\n\n"
         "🆕 ДОБАВЛЕНО:\n"
-        "• Новый промокод GIFT2027 на 5 роллов\n"
-        "• 3 ежедневных задания и 1 еженедельное\n"
-        "• Награды за задания: 100 / 200 / 350 леденцов, за недельное — 500\n"
-        "• Бустеры: 3% шанс выбить за ролл, активация через /boosts\n"
-        "• Вторая божественная карточка\n\n"
-        "🔧 ИЗМЕНЕНО:\n"
-        "• Старый промокод NEWYEAR2027 теперь истёк (3 ролла)\n"
-        "• Кнопки во всех меню защищены от чужих нажатий\n"
-        "• /inventory и /cards листаются кнопками\n"
-        "• Лимитки 27 года доступны до 1 января 2027 года\n\n"
-        "🎁 Активный промокод: /promo GIFT2027\n"
-        "🎯 Новые команды: /tasks, /boosts\n\n"
+        "• Новая рулетка с наградами!\n"
+        "• Бесплатная прокрутка доступна раз в 12 часов\n"
+        "• Повторную прокрутку можно купить за 300 конфет\n"
+        "• В рулетке можно выиграть 50, 100, 200, 300, 400, 500 или 1000 конфет\n"
+        "• Также может выпасть случайный бустер\n"
+        "• С шансом 0,1% можно получить одну из двух карточек божественной редкости\n"
+        "• Добавлен новый промокод BACK\n\n"
+        "🎁 ПРОМОКОД BACK:\n"
+        "• 2 дополнительные прокрутки рулетки\n"
+        "• 500 конфет\n"
+        "• 5 обычных роллов карточек\n\n"
+        "🎯 Открыть рулетку: /roulette\n"
+        "🎟 Активировать промокод: /promo BACK\n\n"
         "━━━━━━━━━━━━━━\n"
-        "Новогодняя щедрость продолжается! 🎄"
+        "Удачи в рулетке! 🍀"
     )
 
 
@@ -2711,6 +2982,10 @@ async def main():
         types.BotCommand(
             command="boosts",
             description="Бустеры"
+        ),
+        types.BotCommand(
+            command="roulette",
+            description="Рулетка и награды"
         )
     ])
 
